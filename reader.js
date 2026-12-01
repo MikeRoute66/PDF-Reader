@@ -2,6 +2,7 @@ import { readArticle, readDocument } from "./documents.js";
 import { readingWords } from "./reading-text.js";
 import { cacheSpeech, playSpeech, speechWord } from "./audio.js";
 import "./preferences.js";
+import "./word-fullscreen.js";
 
 const fileInput = document.querySelector("#file");
 const word = document.querySelector("#word");
