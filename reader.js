@@ -1,4 +1,5 @@
-﻿const pdfJsBase = "https://cdn.jsdelivr.net/npm/pdfjs-dist@6.5.438";
+import { readDocument } from "./documents.js";
+
 const fileInput = document.querySelector("#file");
 const word = document.querySelector("#word");
 const status = document.querySelector("#status");
@@ -9,17 +10,59 @@ const rate = document.querySelector("#rate");
 const play = document.querySelector("#play");
 const back = document.querySelector("#back");
 const next = document.querySelector("#next");
+const font = document.querySelector("#font");
+const focus = document.querySelector("#focus");
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+const before = document.createElement("span");
+const highlight = document.createElement("mark");
+const after = document.createElement("span");
+before.className = "before";
+after.className = "after";
+before.dir = highlight.dir = after.dir = "auto";
 
 let words = [];
 let index = 0;
 let timer = null;
 let finished = false;
 let currentLoad = 0;
-let loadingTask;
+let loadController;
+
+function renderWord() {
+  const value = words[index];
+  word.classList.remove("focused", "rtl");
+  if (!value || !focus.checked) {
+    word.textContent = value ?? "Ready?";
+    return;
+  }
+
+  const letters = Array.from(graphemes.segment(value), ({ segment }) => segment);
+  const candidates = letters.map((letter, offset) => /[\p{L}\p{N}]/u.test(letter) ? offset : -1)
+    .filter(offset => offset >= 0);
+  if (!candidates.length) {
+    word.textContent = value;
+    return;
+  }
+
+  const pivot = candidates[Math.floor(candidates.length * 0.3)];
+  before.textContent = letters.slice(0, pivot).join("");
+  highlight.textContent = letters[pivot];
+  after.textContent = letters.slice(pivot + 1).join("");
+  word.textContent = value;
+  word.classList.toggle("rtl", getComputedStyle(word).direction === "rtl");
+  word.classList.add("focused");
+  word.replaceChildren(before, highlight, after);
+}
+
+font.addEventListener("change", () => {
+  word.style.setProperty("--reader-font", `"${font.value}", ${font.value === "Courier New" ? "monospace" : ["Arial", "Verdana"].includes(font.value) ? "sans-serif" : "serif"}`);
+});
+focus.addEventListener("change", () => {
+  if (words.length) renderWord();
+});
 
 function render() {
   const total = words.length;
-  word.textContent = words[index] ?? "Ready?";
+  renderWord();
   count.textContent = total ? `${index + 1} / ${total}` : "0 / 0";
   position.max = Math.max(1, total);
   position.value = index + 1;
@@ -94,52 +137,28 @@ fileInput.addEventListener("change", async () => {
   index = 0;
   finished = false;
   render();
-  word.textContent = "Reading PDF…";
+  word.textContent = "Reading document…";
   status.textContent = `Opening ${file.name}…`;
-  let task;
+  loadController?.abort();
+  loadController = new AbortController();
+  const { signal } = loadController;
   try {
-    const previous = loadingTask;
-    loadingTask = undefined;
-    if (previous) await previous.destroy();
-    const pdfjs = await import(`${pdfJsBase}/legacy/build/pdf.mjs`);
-    const data = new Uint8Array(await file.arrayBuffer());
-    if (loadId !== currentLoad) return;
-    pdfjs.GlobalWorkerOptions.workerSrc = `${pdfJsBase}/legacy/build/pdf.worker.mjs`;
-    task = loadingTask = pdfjs.getDocument({
-      data,
-      cMapUrl: `${pdfJsBase}/cmaps/`,
-      standardFontDataUrl: `${pdfJsBase}/standard_fonts/`,
-      wasmUrl: `${pdfJsBase}/wasm/`,
+    const extracted = await readDocument(file, signal, message => {
+      status.textContent = message;
     });
-    const pdf = await task.promise;
-    const extracted = [];
-    for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber += 1) {
-      const page = await pdf.getPage(pageNumber);
-      const { items } = await page.getTextContent();
-      if (loadId !== currentLoad) return;
-      let text = "";
-      for (const item of items) {
-        if ("str" in item) text += item.str + (item.hasEOL ? "\n" : "");
-      }
-      for (const token of text.match(/\S+/gu) ?? []) extracted.push(token);
-      page.cleanup();
-      status.textContent = `Reading page ${pageNumber} of ${pdf.numPages}…`;
-    }
+    if (loadId !== currentLoad) return;
     words = extracted;
     status.textContent = words.length
       ? `${file.name} · ${words.length.toLocaleString()} words`
-      : "No selectable text found. Try a text-based PDF or an OCR copy.";
+      : "No readable text found. Scanned PDFs need an OCR text layer.";
     render();
   } catch (error) {
     if (loadId !== currentLoad) return;
     status.textContent = error.name === "PasswordException"
       ? "This PDF is password-protected. Choose an unlocked copy."
-      : "Could not open this PDF. Check your connection or try another file.";
+      : error.name === "UnsupportedFormat"
+        ? "Choose a PDF, DOCX, ODT, TXT, or Markdown file."
+        : "Could not open this document. Check your connection or try another file.";
     render();
-  } finally {
-    if (task && loadingTask === task) {
-      loadingTask = undefined;
-      await task.destroy().catch(console.warn);
-    }
   }
 });

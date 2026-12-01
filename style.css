@@ -1,4 +1,4 @@
-﻿:root {
+:root {
   color-scheme: dark;
   font-family: system-ui, sans-serif;
   background: #131714;
@@ -37,7 +37,7 @@ h1 { font-size: clamp(1.25rem, 4vw, 1.8rem); margin: 0; letter-spacing: -0.04em;
   margin: 0;
   max-width: 100%;
   overflow-wrap: anywhere;
-  font-family: ui-serif, Georgia, serif;
+  font-family: var(--reader-font, Georgia, serif);
   font-size: clamp(2rem, 7vw, 5rem);
   line-height: 1.14;
 }
@@ -81,3 +81,38 @@ button:disabled { opacity: 0.42; cursor: default; }
   .transport > * { flex: 1; }
   .speed { width: 100%; margin-top: 0.5rem; }
 }
+
+.preferences {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.8rem 1.5rem;
+  margin-top: 1rem;
+  padding-top: 1rem;
+  border-top: 1px solid #39443c;
+  font-size: 0.875rem;
+}
+.preferences label { display: flex; align-items: center; gap: 0.6rem; }
+.preferences select {
+  background: #263229;
+  color: inherit;
+  border: 1px solid #435246;
+  border-radius: 0.5rem;
+  padding: 0.5rem;
+  font: inherit;
+}
+.focus-option { cursor: pointer; }
+#word.focused {
+  display: grid;
+  width: 100%;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  font-size: clamp(1.25rem, 5vw, 4rem);
+  direction: ltr;
+}
+.focused .before { text-align: right; }
+.focused .after { text-align: left; }
+.focused mark { color: #ff8c80; background: transparent; }
+#word.focused.rtl .before { grid-column: 3; grid-row: 1; text-align: left; }
+#word.focused.rtl mark { grid-column: 2; grid-row: 1; }
+#word.focused.rtl .after { grid-column: 1; grid-row: 1; text-align: right; }

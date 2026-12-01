@@ -1,4 +1,4 @@
-﻿<!doctype html>
+<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
@@ -11,7 +11,7 @@
   <main>
     <header>
       <h1>PDF Reader</h1>
-      <label class="button upload">Choose PDF<input id="file" type="file" accept=".pdf,application/pdf"></label>
+      <label class="button upload">Choose file<input id="file" type="file" accept=".pdf,.docx,.odt,.txt,.md,.markdown"></label>
     </header>
     <section class="reader" aria-label="Speed reader">
       <p id="word" dir="auto">Ready?</p>
@@ -33,8 +33,20 @@
           <input id="speed" type="range" min="60" max="1200" step="10" value="300">
         </div>
       </div>
+      <div class="preferences">
+        <label for="font">Font
+          <select id="font">
+            <option>Georgia</option>
+            <option>Arial</option>
+            <option>Verdana</option>
+            <option>Times New Roman</option>
+            <option>Courier New</option>
+          </select>
+        </label>
+        <label class="focus-option"><input id="focus" type="checkbox"> Highlight focus letter</label>
+      </div>
     </div>
-    <p id="status" role="status">Choose a PDF with selectable text. Your file stays in this browser.</p>
+    <p id="status" role="status">PDF, Word (.docx), OpenDocument (.odt), text, and Markdown. Your file stays in this browser.</p>
   </main>
 </body>
 </html>
