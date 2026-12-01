@@ -1,4 +1,6 @@
-﻿const pdfJsBase = "https://cdn.jsdelivr.net/npm/pdfjs-dist@6.5.438";
+import { createPdfOcr, recognizePdfPage } from "./ocr.js";
+
+const pdfJsBase = "https://cdn.jsdelivr.net/npm/pdfjs-dist@6.5.438";
 const zipModule = "https://cdn.jsdelivr.net/npm/jszip@3.10.1/+esm";
 
 export async function readDocument(file, signal, reportProgress) {
@@ -44,6 +46,8 @@ async function readPdf(file, signal, reportProgress) {
     wasmUrl: `${pdfJsBase}/wasm/`,
   });
   let cleanup;
+  let ocr;
+  let scanProgress;
   const destroy = () => {
     cleanup ??= task.destroy().catch(console.warn);
     return cleanup;
@@ -60,6 +64,17 @@ async function readPdf(file, signal, reportProgress) {
       for (const item of items) {
         if ("str" in item) text += item.str + (item.hasEOL ? "\n" : "");
       }
+      if (!/[\p{L}\p{N}]/u.test(text)) {
+        scanProgress = `Recognizing scan on page ${pageNumber} of ${pdf.numPages}`;
+        reportProgress(`${scanProgress}…`);
+        ocr ??= await createPdfOcr(({ status, progress }) => {
+          if (!signal.aborted && status === "recognizing text") {
+            reportProgress(`${scanProgress} (${Math.round(progress * 100)}%)…`);
+          }
+        });
+        signal.throwIfAborted();
+        text = await recognizePdfPage(page, ocr, signal);
+      }
       for (const token of tokenize(text)) words.push(token);
       page.cleanup();
       reportProgress(`Reading page ${pageNumber} of ${pdf.numPages}…`);
@@ -67,7 +82,7 @@ async function readPdf(file, signal, reportProgress) {
     return words;
   } finally {
     signal.removeEventListener("abort", destroy);
-    await destroy();
+    await Promise.all([destroy(), ocr?.terminate()]);
   }
 }
 

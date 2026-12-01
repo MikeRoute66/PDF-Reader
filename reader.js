@@ -150,7 +150,7 @@ fileInput.addEventListener("change", async () => {
     words = extracted;
     status.textContent = words.length
       ? `${file.name} · ${words.length.toLocaleString()} words`
-      : "No readable text found. Scanned PDFs need an OCR text layer.";
+      : "No readable text found. For scans, try a clearer copy with printed English text.";
     render();
   } catch (error) {
     if (loadId !== currentLoad) return;
