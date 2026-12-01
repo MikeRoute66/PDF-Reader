@@ -1,11 +1,12 @@
-﻿export function speechWord(word) {
+export function speechWord(word) {
   const clean = word.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "");
   return clean.toLowerCase();
 }
 
-export function cacheSpeech(context, words, signal, report) {
-  const tokens = [...new Set(words.map(speechWord).filter(Boolean))];
-  const cache = new Map();
+export function cacheSpeech(context, keys, signal, report, existing) {
+  const cache = new Map(existing);
+  const tokens = [...new Set(keys.filter(key => key && !cache.has(key)))];
+  const originalSize = cache.size;
   if (!tokens.length) return Promise.resolve(cache);
 
   return new Promise((resolve, reject) => {
@@ -38,7 +39,7 @@ export function cacheSpeech(context, words, signal, report) {
             }
             cache.set(word, buffer);
           }
-          report(cache.size / tokens.length);
+          report((cache.size - originalSize) / tokens.length);
         }
       } catch (error) {
         fail(error);

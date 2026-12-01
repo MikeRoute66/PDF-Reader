@@ -1,3 +1,4 @@
+import { classifyPdfPages, pdfLines } from "./pdf-layout.js";
 import { createPdfOcr, recognizePdfPage } from "./ocr.js";
 
 const pdfJsBase = "https://cdn.jsdelivr.net/npm/pdfjs-dist@6.5.438";
@@ -5,17 +6,14 @@ const zipModule = "https://cdn.jsdelivr.net/npm/jszip@3.10.1/+esm";
 
 export async function readDocument(file, signal, reportProgress) {
   const extension = file.name.split(".").pop().toLowerCase();
-  let text;
   switch (extension) {
     case "pdf":
       return readPdf(file, signal, reportProgress);
     case "epub":
-      text = await readEpub(file, signal);
-      break;
+      return readEpub(file, signal);
     case "docx":
     case "odt":
-      text = await readOfficeDocument(file, extension);
-      break;
+      return readOfficeDocument(file, extension, signal);
     case "txt":
     case "md":
     case "markdown": {
@@ -23,20 +21,12 @@ export async function readDocument(file, signal, reportProgress) {
       const encoding = data[0] === 0xff && data[1] === 0xfe ? "utf-16le"
         : data[0] === 0xfe && data[1] === 0xff ? "utf-16be"
         : "utf-8";
-      text = new TextDecoder(encoding).decode(data);
-      break;
+      signal.throwIfAborted();
+      return [{ text: new TextDecoder(encoding).decode(data) }];
     }
     default:
       throw new DOMException("Unsupported document format", "UnsupportedFormat");
   }
-  signal.throwIfAborted();
-  return tokenize(text);
-}
-
-export function tokenize(text) {
-  // Keep em dashes with the preceding word, even when the source surrounds them with spaces.
-  return text.match(/[^\s\u2014]+(?:[ \t]*\u2014+)?|\u2014+/gu)
-    ?.map(token => token.replace(/[ \t]+(?=\u2014)/u, "")) ?? [];
 }
 
 async function readPdf(file, signal, reportProgress) {
@@ -60,16 +50,16 @@ async function readPdf(file, signal, reportProgress) {
   signal.addEventListener("abort", destroy, { once: true });
   try {
     const pdf = await task.promise;
-    const words = [];
+    const pages = [];
     for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber += 1) {
       const page = await pdf.getPage(pageNumber);
       const { items } = await page.getTextContent();
       signal.throwIfAborted();
-      let text = "";
-      for (const item of items) {
-        if ("str" in item) text += item.str + (item.hasEOL ? "\n" : "");
-      }
-      if (!/[\p{L}\p{N}]/u.test(text)) {
+      const viewport = page.getViewport({ scale: 1 });
+      const lines = pdfLines(items, viewport);
+      if (lines.some(line => /[\p{L}\p{N}]/u.test(line.text))) {
+        pages.push({ lines, height: viewport.height });
+      } else {
         scanProgress = `Recognizing scan on page ${pageNumber} of ${pdf.numPages}`;
         reportProgress(`${scanProgress}…`);
         ocr ??= await createPdfOcr(({ status, progress }) => {
@@ -78,20 +68,19 @@ async function readPdf(file, signal, reportProgress) {
           }
         });
         signal.throwIfAborted();
-        text = await recognizePdfPage(page, ocr, signal);
+        pages.push(await recognizePdfPage(page, ocr, signal));
       }
-      for (const token of tokenize(text)) words.push(token);
       page.cleanup();
       reportProgress(`Reading page ${pageNumber} of ${pdf.numPages}…`);
     }
-    return words;
+    return classifyPdfPages(pages);
   } finally {
     signal.removeEventListener("abort", destroy);
     await Promise.all([destroy(), ocr?.terminate()]);
   }
 }
 
-async function readOfficeDocument(file, extension) {
+async function readOfficeDocument(file, extension, signal) {
   const { default: JSZip } = await import(zipModule);
   const archive = await JSZip.loadAsync(await file.arrayBuffer());
   const isWord = extension === "docx";
@@ -110,22 +99,52 @@ async function readOfficeDocument(file, extension) {
   if (!body) throw new Error("Missing document body");
 
   const parts = [];
-  function visit(node) {
+  const references = new Set();
+  const attr = (node, name) => textNamespaces.map(ns => node.getAttributeNS(ns, name)).find(value => value !== null);
+  const append = (text, kind) => {
+    if (!text) return;
+    const previous = parts.at(-1);
+    if (previous && previous.kind === kind) previous.text += text;
+    else parts.push({ text, kind });
+  };
+
+  function visit(node, kind) {
     if (node.nodeType === Node.TEXT_NODE) {
-      if (!isWord || node.parentElement.localName === "t") parts.push(node.data);
+      if (!isWord || node.parentElement.localName === "t") append(node.data, kind);
       return;
     }
     if (node.nodeType !== Node.ELEMENT_NODE) return;
     const tag = textNamespaces.includes(node.namespaceURI) ? node.localName : "";
-    if (tag === "tab" || tag === "br" || tag === "cr" || tag === "s" || tag === "line-break") {
-      parts.push(" ");
+    if (tag === "footnoteReference") {
+      references.add(attr(node, "id"));
       return;
     }
-    for (const child of node.childNodes) visit(child);
-    if (tag === "p" || tag === "h") parts.push("\n");
+    if (tag === "note" && attr(node, "note-class") === "footnote") kind = "footnote";
+    if (tag === "page-number" || (tag === "fldSimple" && /^\s*PAGE\b/iu.test(attr(node, "instr") ?? ""))) {
+      kind = "page-number";
+    }
+    if (["tab", "br", "cr", "s", "line-break"].includes(tag)) {
+      append(" ", kind);
+      return;
+    }
+    if (tag === "note") append(" ", kind);
+    for (const child of node.childNodes) visit(child, kind);
+    if (tag === "note-citation") append(" ", kind);
+    if (["p", "h", "note"].includes(tag)) append("\n", kind);
   }
   visit(body);
-  return parts.join("");
+
+  const footnotes = references.size && archive.file("word/footnotes.xml");
+  if (footnotes) {
+    const notesXml = new DOMParser().parseFromString(await footnotes.async("string"), "application/xml");
+    const notes = new Map(Array.from(notesXml.getElementsByTagNameNS("*", "footnote"), node => [attr(node, "id"), node]));
+    append("\n\n");
+    for (const id of references) {
+      if (id != null && notes.has(id)) visit(notes.get(id), "footnote");
+    }
+  }
+  signal.throwIfAborted();
+  return parts;
 }
 
 export async function readArticle(address, signal) {
@@ -140,7 +159,7 @@ export async function readArticle(address, signal) {
   doc.body.append(template.content);
   const article = new Readability(doc).parse();
   if (!article) throw new Error("No article text found");
-  return { title: article.title || url.hostname, words: tokenize(markupText(article.content)) };
+  return { title: article.title || url.hostname, segments: markupSegments(article.content) };
 }
 
 async function readEpub(file, signal) {
@@ -169,20 +188,43 @@ async function readEpub(file, signal) {
     const path = new URL(href, base);
     if (path.origin !== origin) continue;
     const entry = zip.file(decodeURIComponent(path.pathname.slice(1)));
-    if (entry) chapters.push(markupText(await entry.async("string")));
+    if (entry) chapters.push(markupSegments(await entry.async("string")));
   }
-  return chapters.join("\n");
+  return chapters.flatMap(chapter => [...chapter, { text: "\n\n" }]);
 }
 
-function markupText(html) {
-  // Template content stays inert, including images and scripts embedded in a book or article.
+function markupSegments(html) {
+  // Template content stays inert, including resources embedded in books and articles.
   const template = document.createElement("template");
   template.innerHTML = html;
   const content = template.content;
   for (const node of content.querySelectorAll("script, style, noscript, template, head, svg, nav")) node.remove();
-  for (const node of content.querySelectorAll("p, h1, h2, h3, h4, h5, h6, div, li, td, br, blockquote, section, pre")) {
-    node.append(document.createTextNode(" "));
-    if (node.localName === "br") node.replaceWith(" ");
+  const parts = [];
+  const blocks = new Set(["p", "h1", "h2", "h3", "h4", "h5", "h6", "div", "li", "td",
+    "br", "blockquote", "section", "pre", "aside"]);
+  function collect(node, kind, inline = false) {
+    if (node.nodeType === Node.TEXT_NODE) {
+      const previous = parts.at(-1);
+      if (previous && previous.kind === kind && previous.inline === inline) previous.text += node.data;
+      else parts.push({ text: node.data, kind, inline });
+      return;
+    }
+    const semantics = (node.getAttribute?.("epub:type") ?? "").split(/\s+/u);
+    const role = node.getAttribute?.("role");
+    const noteReference = semantics.includes("noteref") || role === "doc-noteref";
+    if (noteReference && node.textContent.trim().length <= 20) {
+      kind = "footnote";
+      inline = true;
+    }
+    if ((semantics.includes("footnote") || role === "doc-footnote") &&
+        node.textContent.trim().length <= 2000) kind = "footnote";
+    if ((semantics.includes("pagebreak") || role === "doc-pagebreak") &&
+        node.textContent.trim().length <= 20) kind = "page-number";
+    const boundary = blocks.has(node.localName) || kind === "page-number";
+    if (boundary) parts.push({ text: "\n" });
+    for (const child of node.childNodes) collect(child, kind, inline);
+    if (boundary) parts.push({ text: "\n\n" });
   }
-  return content.textContent;
+  collect(content);
+  return parts;
 }

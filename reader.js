@@ -1,4 +1,5 @@
-import { readArticle, readDocument, tokenize } from "./documents.js";
+import { readArticle, readDocument } from "./documents.js";
+import { readingWords } from "./reading-text.js";
 import { cacheSpeech, playSpeech, speechWord } from "./audio.js";
 import "./preferences.js";
 
@@ -21,6 +22,7 @@ const audioStatus = document.querySelector("#audio-status");
 const remaining = document.querySelector("#remaining");
 const fullscreen = document.querySelector("#fullscreen");
 const autoFullscreen = document.querySelector("#auto-fullscreen");
+const skipOptions = [...document.querySelectorAll(".skip-options input")];
 const workspace = document.querySelector("main");
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 const before = document.createElement("span");
@@ -31,6 +33,9 @@ after.className = "after";
 before.dir = highlight.dir = after.dir = "auto";
 
 let words = [];
+let wordOffsets = [];
+let sourceSegments;
+let sourceTitle;
 let index = 0;
 let timer = null;
 let finished = false;
@@ -209,7 +214,7 @@ function showAudioStatus(message) {
 
 async function prepareAudio() {
   if (!words.length || !audioToggle.checked || preparing) return;
-  if (audioCache) {
+  if (audioCache && audioKeys.every(key => !key || audioCache.has(key))) {
     showAudioStatus("Audio ready.");
     return;
   }
@@ -220,9 +225,9 @@ async function prepareAudio() {
   render();
   try {
     context ??= new AudioContext();
-    const cached = await cacheSpeech(context, words, controller.signal, progress => {
-      showAudioStatus(`Preparing audio… ${Math.floor(progress * 100)}%`);
-    });
+    const cached = await cacheSpeech(context, audioKeys, controller.signal, progress => {
+      if (!controller.signal.aborted) showAudioStatus(`Preparing audio… ${Math.floor(progress * 100)}%`);
+    }, audioCache);
     if (controller.signal.aborted) return;
     audioCache = cached;
     showAudioStatus("Audio ready.");
@@ -295,6 +300,34 @@ document.addEventListener("visibilitychange", () => {
   }
 });
 
+function updateReadingStream(offset = 0) {
+  const skip = new Set(skipOptions.filter(option => option.checked).map(option => option.value));
+  ({ words, offsets: wordOffsets } = readingWords(sourceSegments, skip));
+  const nextWord = wordOffsets.findIndex(position => position >= offset);
+  index = nextWord < 0 ? Math.max(0, words.length - 1) : nextWord;
+  finished = false;
+  audioKeys = words.map(speechWord);
+  buildTimeline();
+  status.textContent = words.length
+    ? `${sourceTitle} · ${words.length.toLocaleString()} words`
+    : "No readable text remains. Check the skip options or try a clearer copy.";
+  render();
+  prepareAudio();
+}
+
+for (const option of skipOptions) {
+  option.addEventListener("change", () => {
+    if (!sourceSegments) return;
+    const offset = wordOffsets[index] ?? 0;
+    pause();
+    speechController?.abort();
+    speechController = undefined;
+    preparing = false;
+    showAudioStatus("");
+    updateReadingStream(offset);
+  });
+}
+
 async function loadSource(name, read, errorMessage) {
   const loadId = ++currentLoad;
   pause();
@@ -303,6 +336,8 @@ async function loadSource(name, read, errorMessage) {
   preparing = false;
   audioCache = undefined;
   audioKeys = [];
+  sourceSegments = undefined;
+  wordOffsets = [];
   showAudioStatus("");
   words = [];
   index = 0;
@@ -319,14 +354,9 @@ async function loadSource(name, read, errorMessage) {
       if (!signal.aborted) status.textContent = message;
     });
     if (loadId !== currentLoad) return;
-    words = result.words;
-    audioKeys = words.map(speechWord);
-    buildTimeline();
-    status.textContent = words.length
-      ? `${result.title || name} · ${words.length.toLocaleString()} words`
-      : "No readable text found. For scans, try a clearer copy with printed English text.";
-    render();
-    prepareAudio();
+    sourceTitle = result.title || name;
+    sourceSegments = result.segments;
+    updateReadingStream();
   } catch (error) {
     if (loadId !== currentLoad) return;
     status.textContent = error.name === "PasswordException"
@@ -343,7 +373,7 @@ fileInput.addEventListener("change", () => {
   if (!file) return;
   fileInput.value = "";
   loadSource(file.name, async (signal, report) => ({
-    words: await readDocument(file, signal, report),
+    segments: await readDocument(file, signal, report),
   }), "Could not open this document. Check your connection or try another file.");
 });
 
@@ -367,7 +397,7 @@ document.querySelector("#import-form").addEventListener("submit", event => {
   importDialog.close();
   event.target.reset();
   if (text) {
-    loadSource("Pasted text", async () => ({ words: tokenize(text) }), "Could not read the pasted text.");
+    loadSource("Pasted text", async () => ({ segments: [{ text }] }), "Could not read the pasted text.");
   } else {
     loadSource(address, signal => readArticle(address, signal),
       "Could not import this URL. Some sites block browser imports. Try pasting the article text.");

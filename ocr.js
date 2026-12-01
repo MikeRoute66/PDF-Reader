@@ -48,9 +48,23 @@ export async function recognizePdfPage(page, worker, signal) {
   try {
     await render.promise;
     signal.throwIfAborted();
-    const { data } = await worker.recognize(canvas);
+    const { data } = await worker.recognize(canvas, {}, { text: true, blocks: true });
     signal.throwIfAborted();
-    return data.text;
+    const lines = (data.blocks ?? []).flatMap(block => block.paragraphs.flatMap(
+      paragraph => paragraph.lines.map(line => ({
+        text: line.text.trim() + "\n",
+        x: line.bbox.x0 / scale,
+        y: line.bbox.y1 / scale,
+        height: (line.bbox.y1 - line.bbox.y0) / scale,
+        reliable: line.confidence >= 85,
+        runs: [],
+      })),
+    ));
+    const normalized = text => text.trim().replace(/\s+/gu, " ");
+    // Ignore OCR coordinates if they fail to account for the full recognized stream.
+    return normalized(lines.map(line => line.text).join("")) === normalized(data.text)
+      ? { lines, height: base.height }
+      : { text: data.text };
   } finally {
     signal.removeEventListener("abort", cancelRender);
     canvas.width = canvas.height = 0;

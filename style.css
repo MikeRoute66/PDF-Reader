@@ -197,3 +197,5 @@ dialog textarea { resize: vertical; }
   header { align-items: flex-start; }
   header .source-buttons button, header .upload { font-size: 0.875rem; padding-inline: 0.55rem; }
 }
+
+.skip-hint { margin-bottom: 0; color: var(--muted); }
