@@ -12,6 +12,7 @@
     <header>
       <h1>PDF Reader</h1>
       <div class="source-buttons">
+        <button id="load-sample" type="button">Try Iliad sample</button>
         <button id="open-import" type="button">Paste or link</button>
         <label class="button upload">Choose file<input id="file" type="file" accept=".pdf,.docx,.odt,.txt,.md,.markdown,.epub"></label>
       </div>
@@ -76,6 +77,8 @@
       </details>
     </div>
     <p id="status" role="status">PDF (including English scans), Word (.docx), OpenDocument (.odt), EPUB, text, and Markdown. Your file stays in this browser.</p>
+    <!-- Homer, Iliad 1.1-7, translated by Samuel Butler. https://classics.mit.edu/Homer/iliad.1.i.html -->
+    <template id="iliad-sample">Sing, O goddess, the anger of Achilles son of Peleus, that brought countless ills upon the Achaeans. Many a brave soul did it send hurrying down to Hades, and many a hero did it yield a prey to dogs and vultures, for so were the counsels of Jove fulfilled from the day on which the son of Atreus, king of men, and great Achilles, first fell out with one another.</template>
     <dialog id="import-dialog">
       <form id="import-form">
         <h2>Import text</h2>

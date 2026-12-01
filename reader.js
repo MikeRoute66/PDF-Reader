@@ -377,6 +377,12 @@ fileInput.addEventListener("change", () => {
   }), "Could not open this document. Check your connection or try another file.");
 });
 
+document.querySelector("#load-sample").addEventListener("click", () => {
+  const text = document.querySelector("#iliad-sample").content.textContent.trim();
+  loadSource("The Iliad, Book I, lines 1–7 (Samuel Butler translation)",
+    async () => ({ segments: [{ text }] }), "Could not load the Iliad sample.");
+});
+
 const importDialog = document.querySelector("#import-dialog");
 const pasteText = document.querySelector("#paste-text");
 const articleUrl = document.querySelector("#article-url");
