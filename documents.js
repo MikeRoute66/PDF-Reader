@@ -31,7 +31,9 @@ export async function readDocument(file, signal, reportProgress) {
 }
 
 function tokenize(text) {
-  return text.match(/\S+/gu) ?? [];
+  // Keep em dashes with the preceding word, even when the source surrounds them with spaces.
+  return text.match(/[^\s\u2014]+(?:[ \t]*\u2014+)?|\u2014+/gu)
+    ?.map(token => token.replace(/[ \t]+(?=\u2014)/u, "")) ?? [];
 }
 
 async function readPdf(file, signal, reportProgress) {

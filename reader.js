@@ -79,6 +79,7 @@ function pause() {
 }
 
 function schedule() {
+  const pauseMultiplier = words[index].endsWith("\u2014") ? 1.5 : 1;
   timer = setTimeout(() => {
     if (index === words.length - 1) {
       timer = null;
@@ -88,7 +89,7 @@ function schedule() {
       schedule();
     }
     render();
-  }, 60000 / Number(speed.value));
+  }, pauseMultiplier * 60000 / Number(speed.value));
 }
 
 function seek(target) {
