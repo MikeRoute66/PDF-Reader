@@ -1,0 +1,83 @@
+﻿:root {
+  color-scheme: dark;
+  font-family: system-ui, sans-serif;
+  background: #131714;
+  color: #f1f4ed;
+  accent-color: #c7f685;
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+main {
+  width: min(100% - 2rem, 58rem);
+  min-height: 100svh;
+  margin: auto;
+  display: grid;
+  grid-template-rows: auto minmax(14rem, 1fr) auto auto;
+  gap: 1rem;
+  padding-block: clamp(1rem, 4vw, 3rem);
+}
+header, .controls, .progress, .speed label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+h1 { font-size: clamp(1.25rem, 4vw, 1.8rem); margin: 0; letter-spacing: -0.04em; }
+.reader {
+  display: grid;
+  place-items: center;
+  text-align: center;
+  min-width: 0;
+  padding: 1.5rem;
+  border: 1px solid #39443c;
+  border-radius: 1.25rem;
+  background: radial-gradient(ellipse at center, #232d24, #1a211c 72%);
+}
+#word {
+  margin: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  font-family: ui-serif, Georgia, serif;
+  font-size: clamp(2rem, 7vw, 5rem);
+  line-height: 1.14;
+}
+.console {
+  border: 1px solid #39443c;
+  border-radius: 1rem;
+  background: #1a211c;
+  padding: clamp(0.75rem, 3vw, 1.5rem);
+}
+.progress { flex-wrap: wrap; margin-bottom: 1.2rem; }
+.progress, .speed label { font-size: 0.875rem; }
+input[type=range] { width: 100%; margin: 0; }
+input:disabled { opacity: 0.45; }
+.transport { display: flex; gap: 0.5rem; }
+.speed { width: min(46%, 18rem); }
+.speed label { margin-bottom: 0.5rem; }
+output, #count { font-variant-numeric: tabular-nums; color: #c7f685; }
+button, .button {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  min-height: 2.75rem;
+  padding: 0.5rem 0.85rem;
+  border: 1px solid #435246;
+  border-radius: 0.65rem;
+  background: #263229;
+  color: inherit;
+  font: inherit;
+  font-weight: 650;
+  cursor: pointer;
+}
+#play, .upload { background: #c7f685; color: #182211; border-color: transparent; }
+#play { min-width: 5.5rem; }
+button:hover:not(:disabled), .button:hover { filter: brightness(1.12); }
+button:disabled { opacity: 0.42; cursor: default; }
+.upload input { position: absolute; inset: 0; inline-size: 100%; opacity: 0; cursor: pointer; }
+:focus-visible, .upload:focus-within { outline: 2px solid #e8ffce; outline-offset: 4px; }
+#status { margin: 0; color: #b9c5ba; font-size: 0.875rem; overflow-wrap: anywhere; }
+@media (max-width: 30rem) {
+  .controls { align-items: stretch; flex-direction: column; }
+  .transport > * { flex: 1; }
+  .speed { width: 100%; margin-top: 0.5rem; }
+}

@@ -1,0 +1,40 @@
+﻿<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PDF Reader</title>
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./reader.js"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>PDF Reader</h1>
+      <label class="button upload">Choose PDF<input id="file" type="file" accept=".pdf,application/pdf"></label>
+    </header>
+    <section class="reader" aria-label="Speed reader">
+      <p id="word" dir="auto">Ready?</p>
+    </section>
+    <div class="console">
+      <div class="progress">
+        <label for="position">Position</label>
+        <span id="count">0 / 0</span>
+        <input id="position" type="range" min="1" max="1" value="1" disabled>
+      </div>
+      <div class="controls">
+        <div class="transport">
+          <button id="back" disabled aria-label="Back 10 words">−10</button>
+          <button id="play" disabled>Play</button>
+          <button id="next" disabled aria-label="Forward 10 words">+10</button>
+        </div>
+        <div class="speed">
+          <label for="speed">Speed <output id="rate" for="speed">300 WPM</output></label>
+          <input id="speed" type="range" min="60" max="1200" step="10" value="300">
+        </div>
+      </div>
+    </div>
+    <p id="status" role="status">Choose a PDF with selectable text. Your file stays in this browser.</p>
+  </main>
+</body>
+</html>
