@@ -11,7 +11,10 @@
   <main>
     <header>
       <h1>PDF Reader</h1>
-      <label class="button upload">Choose file<input id="file" type="file" accept=".pdf,.docx,.odt,.txt,.md,.markdown"></label>
+      <div class="source-buttons">
+        <button id="open-import" type="button">Paste or link</button>
+        <label class="button upload">Choose file<input id="file" type="file" accept=".pdf,.docx,.odt,.txt,.md,.markdown,.epub"></label>
+      </div>
     </header>
     <section class="reader" aria-label="Speed reader">
       <p id="word" dir="auto">Ready?</p>
@@ -19,7 +22,7 @@
     <div class="console">
       <div class="progress">
         <label for="position">Position</label>
-        <span id="count">0 / 0</span>
+        <span><output id="remaining" aria-label="Time remaining"></output> <span id="count">0 / 0</span></span>
         <input id="position" type="range" min="1" max="1" value="1" disabled>
       </div>
       <div class="controls">
@@ -34,6 +37,8 @@
         </div>
       </div>
       <div class="preferences">
+        <label class="focus-option"><input id="audio" type="checkbox" aria-describedby="audio-status"> Generated audio</label>
+        <button id="fullscreen" type="button">Fullscreen</button>
         <label for="font">Font
           <select id="font">
             <option>Georgia</option>
@@ -47,8 +52,33 @@
         <label class="focus-option"><input id="punctuation-pause" type="checkbox"> Pause at punctuation</label>
         <label class="focus-option"><input id="word-delay" type="checkbox"> Slow down on long words</label>
       </div>
+      <p id="audio-status" role="status" hidden></p>
+      <details class="appearance">
+        <summary>Appearance and playback settings</summary>
+        <div class="preferences">
+          <label for="theme">Theme <select id="theme"><option>Dark</option><option>Light</option><option>System</option></select></label>
+          <label for="font-size">Text size <input id="font-size" type="range" min="65" max="145" step="5" value="100"></label>
+          <label for="focus-color">Focus color <input id="focus-color" type="color" value="#ff8c80"></label>
+          <label for="default-speed">Default WPM <input id="default-speed" type="number" min="60" max="1200" step="10" value="300"></label>
+          <label><input id="auto-fullscreen" type="checkbox"> Fullscreen on play</label>
+        </div>
+      </details>
     </div>
-    <p id="status" role="status">PDF (including English scans), Word (.docx), OpenDocument (.odt), text, and Markdown. Your file stays in this browser.</p>
+    <p id="status" role="status">PDF (including English scans), Word (.docx), OpenDocument (.odt), EPUB, text, and Markdown. Your file stays in this browser.</p>
+    <dialog id="import-dialog">
+      <form id="import-form">
+        <h2>Import text</h2>
+        <label for="paste-text">Paste text</label>
+        <textarea id="paste-text" rows="6"></textarea>
+        <label for="article-url">Or enter an article URL</label>
+        <input id="article-url" type="url" placeholder="https://example.com/article">
+        <p id="import-status" role="status"></p>
+        <div class="source-buttons">
+          <button id="close-import" type="button">Cancel</button>
+          <button type="submit">Load</button>
+        </div>
+      </form>
+    </dialog>
   </main>
 </body>
 </html>
