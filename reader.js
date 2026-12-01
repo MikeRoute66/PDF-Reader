@@ -12,6 +12,8 @@ const back = document.querySelector("#back");
 const next = document.querySelector("#next");
 const font = document.querySelector("#font");
 const focus = document.querySelector("#focus");
+const punctuationPause = document.querySelector("#punctuation-pause");
+const wordDelay = document.querySelector("#word-delay");
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 const before = document.createElement("span");
 const highlight = document.createElement("mark");
@@ -78,8 +80,22 @@ function pause() {
   timer = null;
 }
 
+function wordDuration(value) {
+  const end = value.replace(/[\p{Pe}\p{Pf}"']+$/u, "");
+  let multiplier = end.endsWith("\u2014") ? 1.5 : 1;
+  if (punctuationPause.checked) {
+    if (/[.!?\u2026]$/u.test(end)) multiplier += 0.75;
+    else if (/[,;:]$/u.test(end)) multiplier += 0.35;
+  }
+  if (wordDelay.checked) {
+    const length = Array.from(graphemes.segment(value))
+      .filter(({ segment }) => /[\p{L}\p{N}]/u.test(segment)).length;
+    multiplier += Math.min(0.8, Math.max(0, length - 6) * 0.08);
+  }
+  return multiplier * 60000 / Number(speed.value);
+}
+
 function schedule() {
-  const pauseMultiplier = words[index].endsWith("\u2014") ? 1.5 : 1;
   timer = setTimeout(() => {
     if (index === words.length - 1) {
       timer = null;
@@ -89,7 +105,7 @@ function schedule() {
       schedule();
     }
     render();
-  }, pauseMultiplier * 60000 / Number(speed.value));
+  }, wordDuration(words[index]));
 }
 
 function seek(target) {
@@ -114,13 +130,18 @@ play.addEventListener("click", () => {
 back.addEventListener("click", () => seek(index - 10));
 next.addEventListener("click", () => seek(index + 10));
 position.addEventListener("input", () => seek(Number(position.value) - 1));
-speed.addEventListener("input", () => {
-  rate.value = `${speed.value} WPM`;
+function refreshTiming() {
   if (timer !== null) {
     pause();
     schedule();
   }
+}
+speed.addEventListener("input", () => {
+  rate.value = `${speed.value} WPM`;
+  refreshTiming();
 });
+punctuationPause.addEventListener("change", refreshTiming);
+wordDelay.addEventListener("change", refreshTiming);
 document.addEventListener("visibilitychange", () => {
   if (document.hidden && timer !== null) {
     pause();
