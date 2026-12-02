@@ -1,3 +1,5 @@
+import { fitSpeechClip } from "./speech-tempo.js";
+
 export function speechWord(word) {
   const clean = word.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "");
   return clean.toLowerCase();
@@ -68,8 +70,7 @@ export function playSpeech(context, keys, cache, timeline, first, update, finish
       // If a suspended tab missed this slot, skip it instead of playing late.
       if (buffer && time >= context.currentTime) {
         const source = context.createBufferSource();
-        source.buffer = buffer;
-        source.playbackRate.value = Math.max(1, buffer.duration / slot);
+        source.buffer = fitSpeechClip(context, buffer, slot);
         source.connect(context.destination);
         sources.add(source);
         source.onended = () => {
