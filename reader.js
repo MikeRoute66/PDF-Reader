@@ -21,6 +21,7 @@ const wordDelay = document.querySelector("#word-delay");
 const audioToggle = document.querySelector("#audio");
 const audioStatus = document.querySelector("#audio-status");
 const remaining = document.querySelector("#remaining");
+const optionsDialog = document.querySelector("#options-dialog");
 const fullscreen = document.querySelector("#fullscreen");
 const autoFullscreen = document.querySelector("#auto-fullscreen");
 const skipOptions = [...document.querySelectorAll(".skip-options input")];
@@ -51,6 +52,7 @@ let stopSpeech;
 let starting = false;
 let playbackVersion = 0;
 let timeline;
+const lengthDelays = new Map();
 const isPlaying = () => timer !== null || Boolean(stopSpeech) || starting;
 
 function renderWord() {
@@ -133,9 +135,12 @@ function buildTimeline() {
       }
       let extra = 0;
       if (wordDelay.checked) {
-        const length = Array.from(graphemes.segment(value))
-          .filter(({ segment }) => /[\p{L}\p{N}]/u.test(segment)).length;
-        extra = Math.min(0.8, Math.max(0, length - 6) * 0.08);
+        if (!lengthDelays.has(value)) {
+          const length = Array.from(graphemes.segment(value))
+            .filter(({ segment }) => /[\p{L}\p{N}]/u.test(segment)).length;
+          lengthDelays.set(value, Math.min(0.8, Math.max(0, length - 6) * 0.08));
+        }
+        extra = lengthDelays.get(value);
       }
       durations.set(value, { speech: base * (1 + extra), gap: base * gap });
     }
@@ -215,6 +220,7 @@ function showAudioStatus(message) {
 
 async function prepareAudio() {
   if (!words.length || !audioToggle.checked || preparing) return;
+  if (!audioKeys.length) audioKeys = words.map(speechWord);
   if (audioCache && audioKeys.every(key => !key || audioCache.has(key))) {
     showAudioStatus("Audio ready.");
     return;
@@ -286,8 +292,10 @@ audioToggle.addEventListener("change", () => {
   }
   render();
 });
+document.querySelector("#open-options").addEventListener("click", () => optionsDialog.showModal());
 fullscreen.disabled = !document.fullscreenEnabled;
 fullscreen.addEventListener("click", () => {
+  optionsDialog.close();
   const action = document.fullscreenElement ? document.exitFullscreen() : workspace.requestFullscreen();
   action.catch(() => {});
 });
@@ -307,7 +315,7 @@ function updateReadingStream(offset = 0) {
   const nextWord = wordOffsets.findIndex(position => position >= offset);
   index = nextWord < 0 ? Math.max(0, words.length - 1) : nextWord;
   finished = false;
-  audioKeys = words.map(speechWord);
+  audioKeys = [];
   buildTimeline();
   status.textContent = words.length
     ? `${sourceTitle} · ${words.length.toLocaleString()} words`
@@ -338,6 +346,7 @@ async function loadSource(name, read, errorMessage) {
   audioCache = undefined;
   audioKeys = [];
   sourceSegments = undefined;
+  lengthDelays.clear();
   wordOffsets = [];
   showAudioStatus("");
   words = [];
@@ -378,12 +387,6 @@ fileInput.addEventListener("change", () => {
   }), "Could not open this document. Check your connection or try another file.");
 });
 
-document.querySelector("#load-sample").addEventListener("click", () => {
-  const text = document.querySelector("#iliad-sample").content.textContent.trim();
-  loadSource("The Iliad, Book I, lines 1–7 (Samuel Butler translation)",
-    async () => ({ segments: [{ text }] }), "Could not load the Iliad sample.");
-});
-
 const importDialog = document.querySelector("#import-dialog");
 const pasteText = document.querySelector("#paste-text");
 const articleUrl = document.querySelector("#article-url");
@@ -410,3 +413,11 @@ document.querySelector("#import-form").addEventListener("submit", event => {
       "Could not import this URL. Some sites block browser imports. Try pasting the article text.");
   }
 });
+
+// Public-domain King James Version, Project Gutenberg eBook 10.
+// https://www.gutenberg.org/ebooks/10
+loadSource("King James Bible", async signal => {
+  const response = await fetch(new URL("./bible-kjv.txt", import.meta.url), { signal });
+  if (!response.ok) throw new Error("Bible text unavailable");
+  return { segments: [{ text: await response.text() }] };
+}, "Could not load the Bible. Reload the page to retry or choose another document.");

@@ -12,10 +12,10 @@
     <header>
       <h1>PDF Reader</h1>
       <div class="source-buttons">
-        <button id="load-sample" type="button">Try Iliad sample</button>
         <button id="open-import" type="button">Paste or link</button>
-        <label class="button upload">Choose file<input id="file" type="file" accept=".pdf,.docx,.odt,.txt,.md,.markdown,.epub"></label>
+        <label class="button upload" title="PDF, Word, OpenDocument, EPUB, text, or Markdown">Choose file<input id="file" type="file" accept=".pdf,.docx,.odt,.txt,.md,.markdown,.epub"></label>
       </div>
+      <button id="open-options" type="button" aria-haspopup="dialog">Options</button>
     </header>
     <section class="reader" aria-label="Speed reader">
       <p id="word" dir="auto">Ready?</p>
@@ -38,48 +38,51 @@
           <input id="speed" type="range" min="60" max="1200" step="10" value="300">
         </div>
       </div>
-      <div class="preferences">
-        <label class="focus-option"><input id="audio" type="checkbox" aria-describedby="audio-status"> Generated audio</label>
-        <button id="fullscreen" type="button">Fullscreen</button>
-        <label for="font">Font
-          <select id="font">
-            <option>Georgia</option>
-            <option>Arial</option>
-            <option>Verdana</option>
-            <option>Times New Roman</option>
-            <option>Courier New</option>
-          </select>
-        </label>
-        <label class="focus-option"><input id="focus" type="checkbox"> Highlight focus letter</label>
-        <label class="focus-option"><input id="punctuation-pause" type="checkbox"> Pause at punctuation</label>
-        <label class="focus-option"><input id="word-delay" type="checkbox"> Slow down on long words</label>
-      </div>
       <p id="audio-status" role="status" hidden></p>
-      <details class="appearance skip-options">
-        <summary>Skip in playback</summary>
-        <div class="preferences">
-          <label><input type="checkbox" value="header"> Headers</label>
-          <label><input type="checkbox" value="footer"> Footers</label>
-          <label><input type="checkbox" value="page-number"> Page numbers</label>
-          <label><input type="checkbox" value="citation"> Parenthetical citations</label>
-          <label><input type="checkbox" value="footnote"> Footnotes</label>
+    </div>
+    <p id="status" role="status">Loading the King James Bible...</p>
+    <dialog id="options-dialog" aria-labelledby="options-title">
+      <form method="dialog">
+        <div class="options-heading">
+          <h2 id="options-title">Options</h2>
+          <button autofocus>Done</button>
         </div>
-        <p class="skip-hint">Uses document structure and common citation patterns. Uncertain text is usually kept.</p>
-      </details>
-      <details class="appearance">
-        <summary>Appearance and playback settings</summary>
-        <div class="preferences">
+        <fieldset>
+          <legend>Playback</legend>
+          <label class="switch"><input id="audio" type="checkbox" role="switch" aria-describedby="audio-status"> Generated audio</label>
+          <label class="switch"><input id="punctuation-pause" type="checkbox" role="switch" checked> Pause at punctuation</label>
+          <label class="switch"><input id="word-delay" type="checkbox" role="switch" checked> Slow down on long words</label>
+          <label class="switch"><input id="auto-fullscreen" type="checkbox" role="switch" checked> Fullscreen on play</label>
+          <label for="default-speed">Default WPM <input id="default-speed" type="number" min="60" max="1200" step="10" value="300"></label>
+          <button id="fullscreen" type="button">Fullscreen</button>
+        </fieldset>
+        <fieldset class="skip-options">
+          <legend>Skip in playback</legend>
+          <label class="switch"><input type="checkbox" role="switch" value="header" checked> Headers</label>
+          <label class="switch"><input type="checkbox" role="switch" value="footer" checked> Footers</label>
+          <label class="switch"><input type="checkbox" role="switch" value="page-number" checked> Page numbers</label>
+          <label class="switch"><input type="checkbox" role="switch" value="citation" checked> Parenthetical citations</label>
+          <label class="switch"><input type="checkbox" role="switch" value="footnote" checked> Footnotes</label>
+          <p class="skip-hint">Uses document structure and common citation patterns. Uncertain text is usually kept.</p>
+        </fieldset>
+        <fieldset>
+          <legend>Appearance</legend>
+          <label class="switch"><input id="focus" type="checkbox" role="switch" checked> Highlight focus letter</label>
+          <label for="font">Font
+            <select id="font">
+              <option>Georgia</option>
+              <option>Arial</option>
+              <option>Verdana</option>
+              <option>Times New Roman</option>
+              <option>Courier New</option>
+            </select>
+          </label>
           <label for="theme">Theme <select id="theme"><option>Dark</option><option>Light</option><option>System</option></select></label>
           <label for="font-size">Text size <input id="font-size" type="range" min="65" max="145" step="5" value="100"></label>
           <label for="focus-color">Focus color <input id="focus-color" type="color" value="#ff8c80"></label>
-          <label for="default-speed">Default WPM <input id="default-speed" type="number" min="60" max="1200" step="10" value="300"></label>
-          <label><input id="auto-fullscreen" type="checkbox"> Fullscreen on play</label>
-        </div>
-      </details>
-    </div>
-    <p id="status" role="status">PDF (including English scans), Word (.docx), OpenDocument (.odt), EPUB, text, and Markdown. Your file stays in this browser.</p>
-    <!-- Homer, Iliad 1.1-7, translated by Samuel Butler. https://classics.mit.edu/Homer/iliad.1.i.html -->
-    <template id="iliad-sample">Sing, O goddess, the anger of Achilles son of Peleus, that brought countless ills upon the Achaeans. Many a brave soul did it send hurrying down to Hades, and many a hero did it yield a prey to dogs and vultures, for so were the counsels of Jove fulfilled from the day on which the son of Atreus, king of men, and great Achilles, first fell out with one another.</template>
+        </fieldset>
+      </form>
+    </dialog>
     <dialog id="import-dialog">
       <form id="import-form">
         <h2>Import text</h2>
