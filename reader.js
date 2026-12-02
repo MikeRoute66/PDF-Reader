@@ -1,3 +1,4 @@
+import { streamText } from "./document-stream.js";
 import { readArticle, readDocument } from "./documents.js";
 import { readingWords } from "./reading-text.js";
 import { cacheSpeech, playSpeech, speechWord } from "./audio.js";
@@ -36,7 +37,11 @@ before.dir = highlight.dir = after.dir = "auto";
 
 let words = [];
 let wordOffsets = [];
-let sourceSegments;
+let sourceChunks = [];
+let sourceLength = 0;
+let loading = false;
+let waiting = false;
+const selectedFilters = () => new Set(skipOptions.filter(option => option.checked).map(option => option.value));
 let sourceTitle;
 let index = 0;
 let timer = null;
@@ -53,7 +58,7 @@ let starting = false;
 let playbackVersion = 0;
 let timeline;
 const lengthDelays = new Map();
-const isPlaying = () => timer !== null || Boolean(stopSpeech) || starting;
+const isPlaying = () => timer !== null || Boolean(stopSpeech) || starting || waiting;
 
 function renderWord() {
   const value = words[index];
@@ -95,8 +100,8 @@ function render() {
   position.max = Math.max(1, total);
   position.value = index + 1;
   position.disabled = !total || total === 1;
-  play.disabled = !total || preparing;
-  play.textContent = preparing ? "Preparing audio" : isPlaying() ? "Pause" : finished ? "Replay" : "Play";
+  play.disabled = !total || preparing || (loading && audioToggle.checked);
+  play.textContent = preparing ? "Preparing audio" : loading && audioToggle.checked ? "Loading document" : isPlaying() ? "Pause" : finished ? "Replay" : "Play";
   renderRemaining();
   back.disabled = !total || index === 0;
   next.disabled = !total || index === total - 1;
@@ -105,7 +110,7 @@ function render() {
 function renderRemaining(elapsed = timeline?.offsets[finished ? words.length : index]) {
   const seconds = Math.max(0, Math.ceil((timeline?.offsets.at(-1) ?? 0) - (elapsed ?? 0)));
   const label = words.length
-    ? `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")} left`
+    ? `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")} ${loading ? "loaded" : "left"}`
     : "";
   if (remaining.value !== label) remaining.value = label;
 }
@@ -113,6 +118,7 @@ function renderRemaining(elapsed = timeline?.offsets[finished ? words.length : i
 function pause() {
   playbackVersion += 1;
   starting = false;
+  waiting = false;
   clearTimeout(timer);
   timer = null;
   stopSpeech?.();
@@ -120,12 +126,16 @@ function pause() {
 }
 
 function buildTimeline() {
-  const offsets = new Float64Array(words.length + 1);
-  const speech = new Float64Array(words.length);
-  const durations = new Map();
+  timeline = { offsets: [0], speech: [], durations: new Map() };
+  extendTimeline();
+}
+
+function extendTimeline() {
+  const { offsets, speech, durations } = timeline;
   const base = 60 / Number(speed.value);
 
-  words.forEach((value, i) => {
+  for (let i = speech.length; i < words.length; i += 1) {
+    const value = words[i];
     if (!durations.has(value)) {
       const end = value.replace(/[\p{Pe}\p{Pf}"']+$/u, "");
       let gap = end.endsWith("\u2014") ? 0.5 : 0;
@@ -147,9 +157,7 @@ function buildTimeline() {
     const duration = durations.get(value);
     speech[i] = duration.speech;
     offsets[i + 1] = offsets[i] + duration.speech + duration.gap;
-  });
-
-  timeline = { offsets, speech };
+  }
 }
 
 function complete() {
@@ -162,7 +170,14 @@ function schedule() {
   const duration = timeline.offsets[index + 1] - timeline.offsets[index];
   timer = setTimeout(() => {
     if (index === words.length - 1) {
-      complete();
+      if (loading) {
+        pause();
+        waiting = true;
+        renderLoadingStatus();
+        render();
+      } else {
+        complete();
+      }
     } else {
       index += 1;
       schedule();
@@ -172,7 +187,7 @@ function schedule() {
 }
 
 async function startPlayback() {
-  if (!words.length || preparing) return;
+  if (!words.length || preparing || (loading && audioToggle.checked)) return;
   if (!audioToggle.checked || !audioCache) {
     schedule();
     render();
@@ -219,7 +234,12 @@ function showAudioStatus(message) {
 }
 
 async function prepareAudio() {
-  if (!words.length || !audioToggle.checked || preparing) return;
+  if (!audioToggle.checked || preparing) return;
+  if (loading) {
+    showAudioStatus("Audio preparation starts after the document finishes loading.");
+    return;
+  }
+  if (!words.length) return;
   if (!audioKeys.length) audioKeys = words.map(speechWord);
   if (audioCache && audioKeys.every(key => !key || audioCache.has(key))) {
     showAudioStatus("Audio ready.");
@@ -267,6 +287,11 @@ next.addEventListener("click", () => seek(index + 10));
 position.addEventListener("input", () => seek(Number(position.value) - 1));
 
 function refreshTiming() {
+  if (waiting) {
+    buildTimeline();
+    renderRemaining();
+    return;
+  }
   const resume = isPlaying();
   pause();
   buildTimeline();
@@ -309,24 +334,56 @@ document.addEventListener("visibilitychange", () => {
   }
 });
 
+function appendChunk(segments, skip) {
+  const result = readingWords(segments, skip);
+  for (let i = 0; i < result.words.length; i += 1) {
+    words.push(result.words[i]);
+    wordOffsets.push(sourceLength + result.offsets[i]);
+  }
+  for (const segment of segments) sourceLength += segment.text.length;
+}
+
+function renderLoadingStatus() {
+  if (words.length) {
+    const suffix = waiting ? " loaded. Waiting for the next section." : loading ? " loaded so far" : "";
+    status.textContent = `${sourceTitle} \u00b7 ${words.length.toLocaleString()} words${suffix}`;
+  } else if (!loading) {
+    status.textContent = "No readable text remains. Check the skip options or try a clearer copy.";
+  }
+}
+
 function updateReadingStream(offset = 0) {
-  const skip = new Set(skipOptions.filter(option => option.checked).map(option => option.value));
-  ({ words, offsets: wordOffsets } = readingWords(sourceSegments, skip));
+  const skip = selectedFilters();
+  words = [];
+  wordOffsets = [];
+  sourceLength = 0;
+  for (const segments of sourceChunks) appendChunk(segments, skip);
   const nextWord = wordOffsets.findIndex(position => position >= offset);
   index = nextWord < 0 ? Math.max(0, words.length - 1) : nextWord;
   finished = false;
   audioKeys = [];
   buildTimeline();
-  status.textContent = words.length
-    ? `${sourceTitle} · ${words.length.toLocaleString()} words`
-    : "No readable text remains. Check the skip options or try a clearer copy.";
+  renderLoadingStatus();
   render();
   prepareAudio();
 }
 
+function publishSection(segments) {
+  sourceChunks.push(segments);
+  appendChunk(segments, selectedFilters());
+  extendTimeline();
+  if (waiting && index + 1 < words.length) {
+    waiting = false;
+    index += 1;
+    startPlayback();
+  }
+  renderLoadingStatus();
+  render();
+}
+
 for (const option of skipOptions) {
   option.addEventListener("change", () => {
-    if (!sourceSegments) return;
+    if (!sourceChunks.length) return;
     const offset = wordOffsets[index] ?? 0;
     pause();
     speechController?.abort();
@@ -345,7 +402,10 @@ async function loadSource(name, read, errorMessage) {
   preparing = false;
   audioCache = undefined;
   audioKeys = [];
-  sourceSegments = undefined;
+  sourceChunks = [];
+  sourceLength = 0;
+  sourceTitle = name;
+  loading = true;
   lengthDelays.clear();
   wordOffsets = [];
   showAudioStatus("");
@@ -361,20 +421,52 @@ async function loadSource(name, read, errorMessage) {
   const { signal } = loadController;
   try {
     const result = await read(signal, message => {
-      if (!signal.aborted) status.textContent = message;
+      if (!signal.aborted && !words.length) status.textContent = message;
+    }, segments => {
+      if (!signal.aborted) publishSection(segments);
     });
     if (loadId !== currentLoad) return;
-    sourceTitle = result.title || name;
-    sourceSegments = result.segments;
-    updateReadingStream();
+    loading = false;
+    sourceTitle = result?.title || name;
+    if (result?.segments) {
+      const skip = selectedFilters();
+      const provisional = sourceChunks.flat();
+      const reclassify = !provisional.length || result.segments.some((segment, i) =>
+        skip.has(segment.kind) !== skip.has(provisional[i]?.kind));
+      sourceChunks = [result.segments];
+      if (reclassify) {
+        const resume = isPlaying();
+        const atEnd = waiting;
+        const offset = atEnd ? sourceLength : wordOffsets[index] ?? 0;
+        if (atEnd) pause();
+        updateReadingStream(offset);
+        if (atEnd && words.length) {
+          complete();
+        } else if (resume && !atEnd && wordOffsets[index] !== offset) {
+          pause();
+          startPlayback();
+        }
+      } else if (waiting) {
+        complete();
+      }
+    } else if (waiting) {
+      complete();
+    }
+    renderLoadingStatus();
+    render();
+    prepareAudio();
   } catch (error) {
     if (loadId !== currentLoad) return;
-    status.textContent = error.name === "PasswordException"
+    loading = false;
+    if (waiting) complete();
+    status.textContent = words.length ? `${sourceTitle} \u00b7 Loaded sections are available. The rest could not be loaded.`
+      : error.name === "PasswordException"
       ? "This PDF is password-protected. Choose an unlocked copy."
       : error.name === "UnsupportedFormat"
         ? "Choose a PDF, DOCX, ODT, EPUB, TXT, or Markdown file."
         : errorMessage;
     render();
+    prepareAudio();
   }
 }
 
@@ -382,8 +474,8 @@ fileInput.addEventListener("change", () => {
   const file = fileInput.files[0];
   if (!file) return;
   fileInput.value = "";
-  loadSource(file.name, async (signal, report) => ({
-    segments: await readDocument(file, signal, report),
+  loadSource(file.name, async (signal, report, publish) => ({
+    segments: await readDocument(file, signal, report, publish),
   }), "Could not open this document. Check your connection or try another file.");
 });
 
@@ -416,8 +508,8 @@ document.querySelector("#import-form").addEventListener("submit", event => {
 
 // Public-domain King James Version, Project Gutenberg eBook 10.
 // https://www.gutenberg.org/ebooks/10
-loadSource("King James Bible", async signal => {
+loadSource("King James Bible", async (signal, report, publish) => {
   const response = await fetch(new URL("./bible-kjv.txt", import.meta.url), { signal });
   if (!response.ok) throw new Error("Bible text unavailable");
-  return { segments: [{ text: await response.text() }] };
+  await streamText(response.body, signal, publish);
 }, "Could not load the Bible. Reload the page to retry or choose another document.");

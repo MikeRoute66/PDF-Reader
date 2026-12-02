@@ -1,35 +1,37 @@
 import { classifyPdfPages, pdfLines } from "./pdf-layout.js";
 import { createPdfOcr, recognizePdfPage } from "./ocr.js";
 
+import { streamText, yieldToReader } from "./document-stream.js";
+
 const pdfJsBase = "https://cdn.jsdelivr.net/npm/pdfjs-dist@6.5.438";
 const zipModule = "https://cdn.jsdelivr.net/npm/jszip@3.10.1/+esm";
 
-export async function readDocument(file, signal, reportProgress) {
+export async function readDocument(file, signal, reportProgress, publish) {
   const extension = file.name.split(".").pop().toLowerCase();
   switch (extension) {
     case "pdf":
-      return readPdf(file, signal, reportProgress);
+      return readPdf(file, signal, reportProgress, publish);
     case "epub":
-      return readEpub(file, signal);
+      return readEpub(file, signal, publish);
     case "docx":
     case "odt":
-      return readOfficeDocument(file, extension, signal);
+      return readOfficeDocument(file, extension, signal, publish);
     case "txt":
     case "md":
     case "markdown": {
-      const data = new Uint8Array(await file.arrayBuffer());
+      const data = new Uint8Array(await file.slice(0, 2).arrayBuffer());
       const encoding = data[0] === 0xff && data[1] === 0xfe ? "utf-16le"
         : data[0] === 0xfe && data[1] === 0xff ? "utf-16be"
         : "utf-8";
       signal.throwIfAborted();
-      return [{ text: new TextDecoder(encoding).decode(data) }];
+      return streamText(file.stream(), signal, publish, encoding);
     }
     default:
       throw new DOMException("Unsupported document format", "UnsupportedFormat");
   }
 }
 
-async function readPdf(file, signal, reportProgress) {
+async function readPdf(file, signal, reportProgress, publish) {
   const pdfjs = await import(`${pdfJsBase}/legacy/build/pdf.mjs`);
   const data = new Uint8Array(await file.arrayBuffer());
   signal.throwIfAborted();
@@ -70,17 +72,21 @@ async function readPdf(file, signal, reportProgress) {
         signal.throwIfAborted();
         pages.push(await recognizePdfPage(page, ocr, signal));
       }
+      publish(classifyPdfPages([pages.at(-1)]));
+      await yieldToReader();
       page.cleanup();
       reportProgress(`Reading page ${pageNumber} of ${pdf.numPages}…`);
     }
-    return classifyPdfPages(pages);
+    const classified = classifyPdfPages(pages);
+    // Repetition and page-number sequences need evidence from multiple pages.
+    if (classified.some(segment => segment.kind)) return classified;
   } finally {
     signal.removeEventListener("abort", destroy);
     await Promise.all([destroy(), ocr?.terminate()]);
   }
 }
 
-async function readOfficeDocument(file, extension, signal) {
+async function readOfficeDocument(file, extension, signal, publish) {
   const { default: JSZip } = await import(zipModule);
   const archive = await JSZip.loadAsync(await file.arrayBuffer());
   const isWord = extension === "docx";
@@ -132,7 +138,19 @@ async function readOfficeDocument(file, extension, signal) {
     if (tag === "note-citation") append(" ", kind);
     if (["p", "h", "note"].includes(tag)) append("\n", kind);
   }
-  visit(body);
+  let sections = 0;
+  let published = false;
+  for (const child of body.childNodes) {
+    visit(child);
+    sections += 1;
+    if ((!published || sections % 32 === 0) && parts.at(-1)?.text.endsWith("\n") &&
+        parts.some(part => /\S/u.test(part.text))) {
+      published = true;
+      publish(parts.splice(0));
+      await yieldToReader();
+      signal.throwIfAborted();
+    }
+  }
 
   const footnotes = references.size && archive.file("word/footnotes.xml");
   if (footnotes) {
@@ -144,7 +162,7 @@ async function readOfficeDocument(file, extension, signal) {
     }
   }
   signal.throwIfAborted();
-  return parts;
+  if (parts.length) publish(parts);
 }
 
 export async function readArticle(address, signal) {
@@ -162,7 +180,7 @@ export async function readArticle(address, signal) {
   return { title: article.title || url.hostname, segments: markupSegments(article.content) };
 }
 
-async function readEpub(file, signal) {
+async function readEpub(file, signal, publish) {
   const { default: JSZip } = await import(zipModule);
   const zip = await JSZip.loadAsync(await file.arrayBuffer());
   const parse = async path => {
@@ -177,7 +195,6 @@ async function readEpub(file, signal) {
   const manifest = new Map(Array.from(book.getElementsByTagNameNS("*", "item"), item => [
     item.getAttribute("id"), item.getAttribute("href"),
   ]));
-  const chapters = [];
   const origin = "https://epub.invalid";
   const base = new URL(packagePath, origin);
   for (const item of book.getElementsByTagNameNS("*", "itemref")) {
@@ -188,9 +205,13 @@ async function readEpub(file, signal) {
     const path = new URL(href, base);
     if (path.origin !== origin) continue;
     const entry = zip.file(decodeURIComponent(path.pathname.slice(1)));
-    if (entry) chapters.push(markupSegments(await entry.async("string")));
+    if (entry) {
+      const chapter = markupSegments(await entry.async("string"));
+      signal.throwIfAborted();
+      publish([...chapter, { text: "\n\n" }]);
+      await yieldToReader();
+    }
   }
-  return chapters.flatMap(chapter => [...chapter, { text: "\n\n" }]);
 }
 
 function markupSegments(html) {
