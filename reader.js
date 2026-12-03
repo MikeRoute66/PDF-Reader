@@ -114,8 +114,12 @@ function render() {
 
 function renderRemaining(elapsed = timeline?.offsets[finished ? words.length : index]) {
   const seconds = Math.max(0, Math.ceil((timeline?.offsets.at(-1) ?? 0) - (elapsed ?? 0)));
+  const days = Math.floor(seconds / 86400);
+  const hours = Math.floor(seconds / 3600) % 24;
+  const minutes = Math.floor(seconds / 60) % 60;
+  const clock = `${String(minutes).padStart(days || hours ? 2 : 1, "0")}:${String(seconds % 60).padStart(2, "0")}`;
   const label = words.length
-    ? `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")} ${loading ? "loaded" : "left"}`
+    ? `${days ? days + "d " : ""}${hours ? hours + "h " : ""}${clock} ${loading ? "loaded" : "left"}`
     : "";
   if (remaining.value !== label) remaining.value = label;
 }
