@@ -1,3 +1,4 @@
+import { connectPublicLibrary } from "./public-library.js";
 import { listFiles, openFile, removeFile, saveFile, savePosition } from "./library.js";
 import { streamText } from "./document-stream.js";
 import { readArticle, readDocument } from "./documents.js";
@@ -608,6 +609,12 @@ document.querySelector("#open-library").addEventListener("click", () => {
   refreshLibrary();
 });
 libraryDialog.addEventListener("close", () => { libraryView += 1; });
+
+connectPublicLibrary((name, download) => {
+  loadSource(name, async (signal, report, publish) => ({
+    segments: await readDocument(await download(signal), signal, report, publish),
+  }), "Could not open this public document. Try again.");
+});
 
 const importDialog = document.querySelector("#import-dialog");
 const pasteText = document.querySelector("#paste-text");

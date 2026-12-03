@@ -94,7 +94,31 @@
         <p class="library-note">Uploaded files and reading positions are saved in this browser.</p>
         <p id="library-status" role="status"></p>
         <ul id="library-files"></ul>
+        <button id="open-public-library" type="button">Public library</button>
       </form>
+    </dialog>
+    <dialog id="public-library-dialog" aria-labelledby="public-library-title">
+      <form method="dialog">
+        <div class="options-heading">
+          <h2 id="public-library-title">Public library</h2>
+          <button autofocus>Done</button>
+        </div>
+      </form>
+      <p id="public-library-status" role="status"></p>
+      <ul id="public-library-files"></ul>
+      <button id="public-library-more" type="button" hidden>Load more</button>
+      <details class="public-upload">
+        <summary>Upload a document</summary>
+        <form id="public-upload-form">
+          <p>Public uploads can be opened by anyone. Choose a file up to 16 MB.</p>
+          <label for="public-upload-file">Document</label>
+          <input id="public-upload-file" name="document" type="file" accept=".pdf,.docx,.odt,.epub,.txt,.md,.markdown" required>
+          <label for="public-upload-password">Upload password</label>
+          <input id="public-upload-password" name="password" type="password" autocomplete="off" required>
+          <button type="submit">Publish document</button>
+          <p id="public-upload-status" role="status"></p>
+        </form>
+      </details>
     </dialog>
     <dialog id="import-dialog">
       <form id="import-form">
