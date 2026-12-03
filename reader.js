@@ -1,3 +1,4 @@
+import { listFiles, openFile, removeFile, saveFile, savePosition } from "./library.js";
 import { streamText } from "./document-stream.js";
 import { readArticle, readDocument } from "./documents.js";
 import { readingWords } from "./reading-text.js";
@@ -43,6 +44,9 @@ let loading = false;
 let waiting = false;
 const selectedFilters = () => new Set(skipOptions.filter(option => option.checked).map(option => option.value));
 let sourceTitle;
+let libraryEntry;
+let restoreOffset;
+let libraryNotice = "";
 let index = 0;
 let timer = null;
 let finished = false;
@@ -100,8 +104,8 @@ function render() {
   position.max = Math.max(1, total);
   position.value = index + 1;
   position.disabled = !total || total === 1;
-  play.disabled = !total || preparing || (loading && audioToggle.checked);
-  play.textContent = preparing ? "Preparing audio" : loading && audioToggle.checked ? "Loading document" : isPlaying() ? "Pause" : finished ? "Replay" : "Play";
+  play.disabled = !total || restoreOffset !== undefined || preparing || (loading && audioToggle.checked);
+  play.textContent = restoreOffset !== undefined ? "Finding saved position" : preparing ? "Preparing audio" : loading && audioToggle.checked ? "Loading document" : isPlaying() ? "Pause" : finished ? "Replay" : "Play";
   renderRemaining();
   back.disabled = !total || index === 0;
   next.disabled = !total || index === total - 1;
@@ -220,12 +224,14 @@ async function startPlayback() {
 }
 
 function seek(target) {
+  restoreOffset = undefined;
   const resume = isPlaying();
   pause();
   index = Math.max(0, Math.min(target, words.length - 1));
   finished = false;
   if (resume) startPlayback();
   render();
+  saveReadingPosition();
 }
 
 function showAudioStatus(message) {
@@ -270,10 +276,20 @@ async function prepareAudio() {
   }
 }
 
+document.addEventListener("keydown", event => {
+  if (event.code !== "Space" || event.repeat || event.isComposing ||
+      event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
+      play.disabled || document.querySelector("dialog[open]") ||
+      event.target.closest?.("input, textarea, select, button, a[href], [contenteditable], [role=button]")) return;
+  event.preventDefault();
+  play.click();
+});
+
 play.addEventListener("click", () => {
   if (isPlaying()) {
     pause();
     render();
+    saveReadingPosition();
     return;
   }
   if (finished) seek(0);
@@ -368,10 +384,19 @@ function updateReadingStream(offset = 0) {
   prepareAudio();
 }
 
+function restoreReadingPosition() {
+  if (restoreOffset === undefined) return;
+  const nextWord = wordOffsets.findIndex(offset => offset >= restoreOffset);
+  if (nextWord < 0 && loading) return;
+  index = nextWord < 0 ? Math.max(0, words.length - 1) : nextWord;
+  restoreOffset = undefined;
+}
+
 function publishSection(segments) {
   sourceChunks.push(segments);
   appendChunk(segments, selectedFilters());
   extendTimeline();
+  restoreReadingPosition();
   if (waiting && index + 1 < words.length) {
     waiting = false;
     index += 1;
@@ -394,7 +419,10 @@ for (const option of skipOptions) {
   });
 }
 
-async function loadSource(name, read, errorMessage) {
+async function loadSource(name, read, errorMessage, entry) {
+  saveReadingPosition();
+  libraryEntry = entry;
+  restoreOffset = entry?.offset || undefined;
   const loadId = ++currentLoad;
   pause();
   speechController?.abort();
@@ -452,12 +480,14 @@ async function loadSource(name, read, errorMessage) {
     } else if (waiting) {
       complete();
     }
+    restoreReadingPosition();
     renderLoadingStatus();
     render();
     prepareAudio();
   } catch (error) {
     if (loadId !== currentLoad) return;
     loading = false;
+    restoreReadingPosition();
     if (waiting) complete();
     status.textContent = words.length ? `${sourceTitle} \u00b7 Loaded sections are available. The rest could not be loaded.`
       : error.name === "PasswordException"
@@ -470,14 +500,114 @@ async function loadSource(name, read, errorMessage) {
   }
 }
 
+function saveReadingPosition() {
+  const entry = libraryEntry;
+  const offset = wordOffsets[index];
+  if (!entry || restoreOffset !== undefined || offset === undefined || offset === entry.offset) return;
+  const previous = entry.offset;
+  entry.offset = offset;
+  savePosition(entry.id, offset).catch(() => {
+    if (entry.offset === offset) entry.offset = previous;
+  });
+}
+
+setInterval(saveReadingPosition, 2500);
+window.addEventListener("pagehide", saveReadingPosition);
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) saveReadingPosition();
+});
+
+function loadUploadedFile(file, entry) {
+  loadSource(file.name, async (signal, report, publish) => ({
+    segments: await readDocument(file, signal, report, publish),
+  }), "Could not open this document. Check your connection or try another file.", entry);
+}
+
 fileInput.addEventListener("change", () => {
   const file = fileInput.files[0];
   if (!file) return;
   fileInput.value = "";
-  loadSource(file.name, async (signal, report, publish) => ({
-    segments: await readDocument(file, signal, report, publish),
-  }), "Could not open this document. Check your connection or try another file.");
+  loadUploadedFile(file);
+  const loadId = currentLoad;
+  libraryNotice = "";
+  saveFile(file).then(entry => {
+    if (currentLoad === loadId) {
+      libraryEntry = entry;
+      saveReadingPosition();
+    }
+    if (libraryDialog.open) refreshLibrary();
+  }).catch(() => {
+    libraryNotice = "This file could not be saved locally. You can still read the open copy.";
+    if (libraryDialog.open) refreshLibrary();
+  });
 });
+
+const libraryDialog = document.querySelector("#library-dialog");
+const libraryStatus = document.querySelector("#library-status");
+const libraryFiles = document.querySelector("#library-files");
+let libraryView = 0;
+
+async function refreshLibrary() {
+  const view = ++libraryView;
+  try {
+    const entries = await listFiles();
+    if (view !== libraryView) return;
+    libraryFiles.replaceChildren();
+    libraryStatus.textContent = libraryNotice || (entries.length ? "" : "No uploaded documents yet.");
+    for (const entry of entries) {
+      const row = document.createElement("li");
+      const open = document.createElement("button");
+      const remove = document.createElement("button");
+      open.type = remove.type = "button";
+      open.textContent = entry.name;
+      remove.textContent = "Remove";
+      remove.setAttribute("aria-label", `Remove ${entry.name} from library`);
+      open.addEventListener("click", async () => {
+        open.disabled = true;
+        try {
+          const file = await openFile(entry.id);
+          if (!file) throw new Error("Saved file missing");
+          if (libraryDialog.open && view === libraryView) {
+            if (libraryEntry?.id === entry.id) {
+              libraryDialog.close();
+              return;
+            }
+            libraryDialog.close();
+            loadUploadedFile(file, entry);
+          }
+        } catch {
+          libraryStatus.textContent = "Could not open this saved document.";
+        } finally {
+          open.disabled = false;
+        }
+      });
+      remove.addEventListener("click", async () => {
+        open.disabled = remove.disabled = true;
+        try {
+          await removeFile(entry.id);
+          if (libraryEntry?.id === entry.id) libraryEntry = undefined;
+          refreshLibrary();
+        } catch {
+          libraryStatus.textContent = "Could not remove this saved document.";
+          open.disabled = remove.disabled = false;
+        }
+      });
+      row.append(open, remove);
+      libraryFiles.append(row);
+    }
+  } catch {
+    if (view !== libraryView) return;
+    libraryFiles.replaceChildren();
+    libraryStatus.textContent = "Local storage is unavailable in this browser.";
+  }
+}
+
+document.querySelector("#open-library").addEventListener("click", () => {
+  saveReadingPosition();
+  libraryDialog.showModal();
+  refreshLibrary();
+});
+libraryDialog.addEventListener("close", () => { libraryView += 1; });
 
 const importDialog = document.querySelector("#import-dialog");
 const pasteText = document.querySelector("#paste-text");

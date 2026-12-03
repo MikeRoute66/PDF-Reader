@@ -1,8 +1,27 @@
+const spacedLetters = /(?<![\p{L}\p{M}])\p{L}\p{M}*(?:[ \t]+\p{Ll}\p{M}*(?![\p{L}\p{M}])){3,}/gu;
+
 export function pdfLines(items, viewport) {
   const lines = [];
   let runs = [];
   function flush() {
-    const text = runs.map(run => run.text).join("");
+    const text = runs.map((run, i) => {
+      const left = runs[i - 1];
+      const right = runs[i + 1];
+      if (!/^ +$/u.test(run.text) || !left || !right ||
+          !/\p{L}$/u.test(left.text) || !/^\p{L}/u.test(right.text) ||
+          !(/^[\p{L}\p{M}]+$/u.test(left.text) && left.text.length <= 2 ||
+            /^[\p{L}\p{M}]+$/u.test(right.text) && right.text.length <= 2)) {
+        // PDF.js can collapse separately positioned glyphs into one text item.
+        return run.horizontal ? run.text.replace(spacedLetters, value => value.replace(/[ \t]/g, "")) : run.text;
+      }
+
+      const size = Math.min(left.height, right.height);
+      const gap = right.x - left.x - left.width;
+      const sameLine = Math.abs(right.y - left.y) < size * 0.15;
+      return left.horizontal && right.horizontal && sameLine &&
+        run.width >= 0 && run.width <= size * 0.16 &&
+        gap >= -size * 0.04 && gap <= size * 0.16 ? "" : run.text;
+    }).join("");
     if (text.trim()) {
       const main = runs.reduce((a, b) => a.height >= b.height ? a : b);
       lines.push({ text: text + "\n", runs, x: runs[0].x, y: main.y, height: main.height });
@@ -16,7 +35,11 @@ export function pdfLines(items, viewport) {
       const [x, y] = viewport.convertToViewportPoint(item.transform[4], item.transform[5]);
       const previous = runs.at(-1);
       if (previous && Math.abs(y - previous.y) > 0.8 * Math.max(item.height, previous.height)) flush();
-      runs.push({ text: item.str, x, y, height: item.height });
+      const [endX, endY] = viewport.convertToViewportPoint(
+        item.transform[4] + item.transform[0], item.transform[5] + item.transform[1],
+      );
+      const horizontal = item.dir === "ltr" && endX > x && Math.abs(endY - y) < 0.01;
+      runs.push({ text: item.str, x, y, height: item.height, width: item.width, horizontal });
     }
     if (item.hasEOL) flush();
   }
