@@ -495,10 +495,12 @@ async function loadSource(name, read, errorMessage, entry) {
     restoreReadingPosition();
     if (waiting) complete();
     status.textContent = words.length ? `${sourceTitle} \u00b7 Loaded sections are available. The rest could not be loaded.`
+      : error.name === "IndirectDjvu"
+      ? error.message
       : error.name === "PasswordException"
       ? "This PDF is password-protected. Choose an unlocked copy."
       : error.name === "UnsupportedFormat"
-        ? "Choose a PDF, DOCX, ODT, EPUB, TXT, or Markdown file."
+        ? "Choose a PDF, DjVu, DOCX, ODT, EPUB, TXT, or Markdown file."
         : errorMessage;
     render();
     prepareAudio();

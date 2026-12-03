@@ -1,3 +1,4 @@
+import { readDjvu } from "./djvu.js";
 import { classifyPdfPages, pdfLines } from "./pdf-layout.js";
 import { createPdfOcr, recognizePdfPage } from "./ocr.js";
 
@@ -7,8 +8,17 @@ const pdfJsBase = "https://cdn.jsdelivr.net/npm/pdfjs-dist@6.5.438";
 const zipModule = "https://cdn.jsdelivr.net/npm/jszip@3.10.1/+esm";
 
 export async function readDocument(file, signal, reportProgress, publish) {
+  const signature = new Uint8Array(await file.slice(0, 16).arrayBuffer());
+  signal.throwIfAborted();
+  if (String.fromCharCode(...signature.subarray(0, 8)) === "AT&TFORM" &&
+      /^(DJVU|DJVM)$/u.test(String.fromCharCode(...signature.subarray(12, 16)))) {
+    return readDjvu(file, signal, reportProgress, publish);
+  }
   const extension = file.name.split(".").pop().toLowerCase();
   switch (extension) {
+    case "djvu":
+    case "djv":
+      return readDjvu(file, signal, reportProgress, publish);
     case "pdf":
       return readPdf(file, signal, reportProgress, publish);
     case "epub":
