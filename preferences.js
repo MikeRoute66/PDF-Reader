@@ -1,4 +1,5 @@
 ﻿const root = document.documentElement;
+const focusColor = document.querySelector("#focus-color");
 const speed = document.querySelector("#speed");
 const controls = ["theme", "font-size", "focus-color", "default-speed", "auto-fullscreen"];
 const storageKey = "pdf-reader-preferences";
@@ -37,8 +38,11 @@ for (const id of controls) {
 function applyAppearance() {
   root.dataset.theme = document.querySelector("#theme").value.toLowerCase();
   root.style.setProperty("--text-scale", Number(document.querySelector("#font-size").value) / 100);
-  root.style.setProperty("--focus-color", document.querySelector("#focus-color").value);
+  if (saved["focus-color"]) root.style.setProperty("--focus-color", focusColor.value);
+  else focusColor.value = getComputedStyle(root).getPropertyValue("--focus-color").trim();
 }
 
 speed.value = document.querySelector("#default-speed").value;
 applyAppearance();
+
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", applyAppearance);

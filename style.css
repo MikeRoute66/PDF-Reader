@@ -119,10 +119,11 @@ button:disabled { opacity: 0.42; cursor: default; }
   --line: #aab9a8;
   --accent: #bce87c;
   --metric: #365228;
+  --focus-color: #a53224;
 }
 
 @media (prefers-color-scheme: light) {
-  :root[data-theme=system] {
+  :root:not([data-theme]), :root[data-theme=system] {
     color-scheme: light;
     --page: #f5f7f1;
     --ink: #1b281e;
@@ -133,7 +134,53 @@ button:disabled { opacity: 0.42; cursor: default; }
     --line: #aab9a8;
     --accent: #bce87c;
     --metric: #365228;
+    --focus-color: #a53224;
   }
+}
+
+:root[data-theme=sepia] {
+  color-scheme: light;
+  --page: #f3e6ce;
+  --ink: #382619;
+  --muted: #66503e;
+  --surface: #fff4df;
+  --glow: #faeacc;
+  --control: #eddbc0;
+  --line: #998269;
+  --accent: #e3b575;
+  --accent-ink: #382619;
+  --metric: #794012;
+  --focus-color: #a32b22;
+}
+
+:root[data-theme=midnight] {
+  color-scheme: dark;
+  --page: #101523;
+  --ink: #eef3ff;
+  --muted: #b4bfd7;
+  --surface: #191f33;
+  --glow: #252f4e;
+  --control: #283351;
+  --line: #566586;
+  --accent: #aed1ff;
+  --accent-ink: #132241;
+  --metric: #aed1ff;
+  --focus-color: #ff92bd;
+}
+
+:root[data-theme="high contrast"] {
+  color-scheme: dark;
+  --page: #000;
+  --ink: #fff;
+  --muted: #dedede;
+  --surface: #000;
+  --glow: #000;
+  --control: #101010;
+  --line: #fff;
+  --accent: #ffec5c;
+  --accent-ink: #000;
+  --metric: #ffec5c;
+  --focus-color: #ffec5c;
 }
 
 .source-buttons { display: flex; gap: 0.5rem; flex-wrap: wrap; justify-content: flex-end; }

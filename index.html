@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
   <title>PDF Reader</title>
   <link rel="stylesheet" href="./style.css">
   <script type="module" src="./reader.js"></script>
@@ -79,7 +80,12 @@
               <option>Courier New</option>
             </select>
           </label>
-          <label for="theme">Theme <select id="theme"><option>Dark</option><option>Light</option><option>System</option></select></label>
+          <label for="theme">Theme <select id="theme"><option value="System">Match browser</option>
+              <option>Light</option>
+              <option>Dark</option>
+              <option>Sepia</option>
+              <option>Midnight</option>
+              <option value="High Contrast">High contrast</option></select></label>
           <label for="font-size">Text size <input id="font-size" type="range" min="65" max="145" step="5" value="100"></label>
           <label for="focus-color">Focus color <input id="focus-color" type="color" value="#ff8c80"></label>
         </fieldset>
