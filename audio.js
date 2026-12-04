@@ -51,7 +51,8 @@ export function cacheSpeech(context, keys, signal, report, existing) {
   });
 }
 
-export function playSpeech(context, keys, cache, timeline, first, update, finish) {
+export function playSpeech(context, keys, cache, timeline, first, update, finish, end = keys.length) {
+  const keyAt = typeof keys === "function" ? keys : index => keys[index];
   const startTime = context.currentTime + 0.06;
   const baseline = timeline.offsets[first];
   const sources = new Set();
@@ -62,10 +63,10 @@ export function playSpeech(context, keys, cache, timeline, first, update, finish
 
   function enqueue() {
     const horizon = context.currentTime + 0.3;
-    while (next < keys.length) {
+    while (next < end) {
       const time = startTime + timeline.offsets[next] - baseline;
       if (time > horizon) break;
-      const buffer = cache.get(keys[next]);
+      const buffer = cache.get(keyAt(next));
       const slot = timeline.speech[next];
       // If a suspended tab missed this slot, skip it instead of playing late.
       if (buffer && time >= context.currentTime) {
@@ -93,10 +94,10 @@ export function playSpeech(context, keys, cache, timeline, first, update, finish
   function show() {
     const heard = context.getOutputTimestamp?.().contextTime || context.currentTime;
     const elapsed = heard - startTime + baseline;
-    while (visible + 1 < timeline.offsets.length && elapsed >= timeline.offsets[visible + 1]) {
+    while (visible < end && elapsed >= timeline.offsets[visible + 1]) {
       visible += 1;
     }
-    if (visible === keys.length) {
+    if (visible === end) {
       stop();
       finish();
       return;

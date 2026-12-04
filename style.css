@@ -327,3 +327,6 @@ header .source-buttons { margin-inline-start: auto; }
 .public-upload summary { cursor: pointer; }
 .public-upload form { margin-top: 0.6rem; }
 .public-upload p, #public-library-status { margin: 0.4rem 0; font-size: 0.875rem; color: var(--muted); }
+
+#voice-status { color: var(--muted); margin: 0.4rem 0 0; font-size: 0.875rem; }
+#voice-status:empty { display: none; }

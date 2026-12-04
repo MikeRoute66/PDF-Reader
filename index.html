@@ -53,6 +53,10 @@
         <fieldset>
           <legend>Playback</legend>
           <label class="switch"><input id="audio" type="checkbox" role="switch" aria-describedby="audio-status"> Generated audio</label>
+          <div id="voice-upgrade" hidden>
+            <button id="download-voice" type="button">Download natural voice</button>
+            <p id="voice-status" role="status">About 92 MB for the first model download.</p>
+          </div>
           <label class="switch"><input id="punctuation-pause" type="checkbox" role="switch" checked> Pause at punctuation</label>
           <label class="switch"><input id="word-delay" type="checkbox" role="switch"> Slow down on long words</label>
           <label class="switch"><input id="auto-fullscreen" type="checkbox" role="switch" checked> Fullscreen on play</label>
