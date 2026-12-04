@@ -1,3 +1,4 @@
+import { connectContents, segmentContents } from "./contents.js";
 import { downloadNaturalVoice, speechSectionEnd, synthesizeSection } from "./natural-voice.js";
 import { connectPublicLibrary } from "./public-library.js";
 import { listFiles, openFile, removeFile, saveFile, savePosition } from "./library.js";
@@ -44,6 +45,8 @@ before.dir = highlight.dir = after.dir = "auto";
 let words = [];
 let wordOffsets = [];
 let sourceChunks = [];
+let contents = [];
+let explicitContents = false;
 let sourceLength = 0;
 let loading = false;
 let waiting = false;
@@ -114,7 +117,7 @@ function render() {
   position.disabled = !total || total === 1;
   const waitingForFastAudio = audioToggle.checked && !useNatural && (loading || !audioCache);
   play.disabled = !total || restoreOffset !== undefined || preparing || waitingForFastAudio;
-  play.textContent = restoreOffset !== undefined ? "Finding saved position" : preparing ? "Preparing audio" : loading && audioToggle.checked && !useNatural ? "Loading document" : isPlaying() ? "Pause" : finished ? "Replay" : "Play";
+  play.textContent = restoreOffset !== undefined ? "Finding position" : preparing ? "Preparing audio" : loading && audioToggle.checked && !useNatural ? "Loading document" : isPlaying() ? "Pause" : finished ? "Replay" : "Play";
   renderRemaining();
   back.disabled = !total || index === 0;
   next.disabled = !total || index === total - 1;
@@ -508,8 +511,28 @@ function restoreReadingPosition() {
   restoreOffset = undefined;
 }
 
+const refreshContents = connectContents(() => ({ entries: contents, loading }), offset => {
+  const target = wordOffsets.findIndex(position => position >= offset);
+  if (target >= 0) {
+    seek(target);
+  } else if (loading) {
+    pause();
+    restoreOffset = offset;
+    render();
+  } else if (words.length) {
+    seek(words.length - 1);
+  }
+});
+
 function publishSection(segments) {
   sourceChunks.push(segments);
+  if (!explicitContents) {
+    const entries = segmentContents(segments, sourceLength);
+    if (entries.length) {
+      contents.push(...entries);
+      refreshContents();
+    }
+  }
   appendChunk(segments, selectedFilters());
   extendTimeline();
   restoreReadingPosition();
@@ -548,6 +571,9 @@ async function loadSource(name, read, errorMessage, entry) {
   clearNaturalSections();
   audioKeys = [];
   sourceChunks = [];
+  contents = [];
+  explicitContents = false;
+  refreshContents();
   sourceLength = 0;
   sourceTitle = name;
   loading = true;
@@ -569,6 +595,11 @@ async function loadSource(name, read, errorMessage, entry) {
       if (!signal.aborted && !words.length) status.textContent = message;
     }, segments => {
       if (!signal.aborted) publishSection(segments);
+    }, entries => {
+      if (signal.aborted || !entries.length) return;
+      explicitContents = true;
+      contents = entries;
+      refreshContents();
     });
     if (loadId !== currentLoad) return;
     loading = false;
@@ -576,6 +607,7 @@ async function loadSource(name, read, errorMessage, entry) {
     if (result?.segments) {
       const skip = selectedFilters();
       const provisional = sourceChunks.flat();
+      if (!provisional.length && !explicitContents) contents = segmentContents(result.segments, 0);
       const reclassify = !provisional.length || result.segments.some((segment, i) =>
         skip.has(segment.kind) !== skip.has(provisional[i]?.kind));
       sourceChunks = [result.segments];
@@ -598,6 +630,7 @@ async function loadSource(name, read, errorMessage, entry) {
       complete();
     }
     restoreReadingPosition();
+    refreshContents();
     renderLoadingStatus();
     render();
     prepareAudio();
@@ -606,6 +639,7 @@ async function loadSource(name, read, errorMessage, entry) {
     loading = false;
     restoreReadingPosition();
     if (waiting) complete();
+    refreshContents();
     status.textContent = words.length ? `${sourceTitle} \u00b7 Loaded sections are available. The rest could not be loaded.`
       : error.name === "IndirectDjvu"
       ? error.message
@@ -637,8 +671,8 @@ document.addEventListener("visibilitychange", () => {
 });
 
 function loadUploadedFile(file, entry) {
-  loadSource(file.name, async (signal, report, publish) => ({
-    segments: await readDocument(file, signal, report, publish),
+  loadSource(file.name, async (signal, report, publish, setContents) => ({
+    segments: await readDocument(file, signal, report, publish, setContents),
   }), "Could not open this document. Check your connection or try another file.", entry);
 }
 
@@ -729,8 +763,8 @@ document.querySelector("#open-library").addEventListener("click", () => {
 libraryDialog.addEventListener("close", () => { libraryView += 1; });
 
 connectPublicLibrary((name, download) => {
-  loadSource(name, async (signal, report, publish) => ({
-    segments: await readDocument(await download(signal), signal, report, publish),
+  loadSource(name, async (signal, report, publish, setContents) => ({
+    segments: await readDocument(await download(signal), signal, report, publish, setContents),
   }), "Could not open this public document. Try again.");
 });
 
@@ -763,7 +797,10 @@ document.querySelector("#import-form").addEventListener("submit", event => {
 
 // Public-domain King James Version, Project Gutenberg eBook 10.
 // https://www.gutenberg.org/ebooks/10
-loadSource("King James Bible", async (signal, report, publish) => {
+loadSource("King James Bible", async (signal, report, publish, setContents) => {
+  fetch(new URL("./bible-contents.json", import.meta.url), { signal })
+    .then(response => response.ok ? response.json() : [])
+    .then(setContents).catch(() => {});
   const response = await fetch(new URL("./bible-kjv.txt", import.meta.url), { signal });
   if (!response.ok) throw new Error("Bible text unavailable");
   await streamText(response.body, signal, publish);

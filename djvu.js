@@ -84,7 +84,7 @@ export async function readDjvu(file, signal, reportProgress, publish) {
         signal.throwIfAborted();
         text = await recognizeImage(image, ocr, signal);
       }
-      publish([{ text: text + "\n\n" }]);
+      publish([{ text: text + "\n\n", heading: { title: `Page ${index}`, level: 1 } }]);
       await yieldToReader();
     }
   } finally {

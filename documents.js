@@ -7,7 +7,7 @@ import { streamText, yieldToReader } from "./document-stream.js";
 const pdfJsBase = "https://cdn.jsdelivr.net/npm/pdfjs-dist@6.5.438";
 const zipModule = "https://cdn.jsdelivr.net/npm/jszip@3.10.1/+esm";
 
-export async function readDocument(file, signal, reportProgress, publish) {
+export async function readDocument(file, signal, reportProgress, publish, setContents) {
   const signature = new Uint8Array(await file.slice(0, 16).arrayBuffer());
   signal.throwIfAborted();
   if (String.fromCharCode(...signature.subarray(0, 8)) === "AT&TFORM" &&
@@ -20,9 +20,9 @@ export async function readDocument(file, signal, reportProgress, publish) {
     case "djv":
       return readDjvu(file, signal, reportProgress, publish);
     case "pdf":
-      return readPdf(file, signal, reportProgress, publish);
+      return readPdf(file, signal, reportProgress, publish, setContents);
     case "epub":
-      return readEpub(file, signal, publish);
+      return readEpub(file, signal, publish, setContents);
     case "docx":
     case "odt":
       return readOfficeDocument(file, extension, signal, publish);
@@ -41,7 +41,7 @@ export async function readDocument(file, signal, reportProgress, publish) {
   }
 }
 
-async function readPdf(file, signal, reportProgress, publish) {
+async function readPdf(file, signal, reportProgress, publish, setContents) {
   const pdfjs = await import(`${pdfJsBase}/legacy/build/pdf.mjs`);
   const data = new Uint8Array(await file.arrayBuffer());
   signal.throwIfAborted();
@@ -63,6 +63,8 @@ async function readPdf(file, signal, reportProgress, publish) {
   try {
     const pdf = await task.promise;
     const pages = [];
+    const pageOffsets = [];
+    let offset = 0;
     for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber += 1) {
       const page = await pdf.getPage(pageNumber);
       const { items } = await page.getTextContent();
@@ -82,10 +84,20 @@ async function readPdf(file, signal, reportProgress, publish) {
         signal.throwIfAborted();
         pages.push(await recognizePdfPage(page, ocr, signal));
       }
-      publish(classifyPdfPages([pages.at(-1)]));
+      const segments = classifyPdfPages([pages.at(-1)]);
+      pageOffsets.push(offset);
+      for (const segment of segments) offset += segment.text.length;
+      segments[0].heading = { title: `Page ${pageNumber}`, level: 1 };
+      publish(segments);
       await yieldToReader();
       page.cleanup();
       reportProgress(`Reading page ${pageNumber} of ${pdf.numPages}…`);
+    }
+    try {
+      setContents(await pdfContents(pdf, pageOffsets, signal));
+    } catch {
+      signal.throwIfAborted();
+      // Page links already exist if the bookmark metadata cannot be read.
     }
     const classified = classifyPdfPages(pages);
     // Repetition and page-number sequences need evidence from multiple pages.
@@ -94,6 +106,30 @@ async function readPdf(file, signal, reportProgress, publish) {
     signal.removeEventListener("abort", destroy);
     await Promise.all([destroy(), ocr?.terminate()]);
   }
+}
+
+async function pdfContents(pdf, pageOffsets, signal) {
+  const entries = [];
+  async function visit(items, level) {
+    for (const item of items) {
+      signal.throwIfAborted();
+      let nextLevel = level;
+      try {
+        const destination = typeof item.dest === "string" ? await pdf.getDestination(item.dest) : item.dest;
+        const reference = destination?.[0];
+        const page = Number.isInteger(reference) ? reference : reference ? await pdf.getPageIndex(reference) : -1;
+        if (item.title?.trim() && pageOffsets[page] !== undefined) {
+          entries.push({ title: item.title.trim(), offset: pageOffsets[page], level });
+          nextLevel += 1;
+        }
+      } catch {
+        // A broken bookmark can still have valid children.
+      }
+      if (item.items?.length) await visit(item.items, nextLevel);
+    }
+  }
+  await visit(await pdf.getOutline() ?? [], 1);
+  return entries;
 }
 
 async function readOfficeDocument(file, extension, signal, publish) {
@@ -120,7 +156,7 @@ async function readOfficeDocument(file, extension, signal, publish) {
   const append = (text, kind) => {
     if (!text) return;
     const previous = parts.at(-1);
-    if (previous && previous.kind === kind) previous.text += text;
+    if (previous && previous.kind === kind && !previous.heading) previous.text += text;
     else parts.push({ text, kind });
   };
 
@@ -131,6 +167,17 @@ async function readOfficeDocument(file, extension, signal, publish) {
     }
     if (node.nodeType !== Node.ELEMENT_NODE) return;
     const tag = textNamespaces.includes(node.namespaceURI) ? node.localName : "";
+    const style = tag === "p" && isWord
+      ? Array.from(node.getElementsByTagNameNS("*", "pStyle"), child => attr(child, "val"))[0]
+      : "";
+    const wordLevel = /^Heading[ ]?([1-9])$/iu.exec(style)?.[1];
+    if (!kind && (tag === "h" || wordLevel)) {
+      const title = isWord
+        ? Array.from(node.getElementsByTagNameNS("*", "t"), text => text.textContent).join("").trim()
+        : node.textContent.trim();
+      const level = Number(wordLevel || attr(node, "outline-level") || 1);
+      if (title) parts.push({ text: "", heading: { title, level } });
+    }
     if (tag === "footnoteReference") {
       references.add(attr(node, "id"));
       return;
@@ -190,7 +237,7 @@ export async function readArticle(address, signal) {
   return { title: article.title || url.hostname, segments: markupSegments(article.content) };
 }
 
-async function readEpub(file, signal, publish) {
+async function readEpub(file, signal, publish, setContents) {
   const { default: JSZip } = await import(zipModule);
   const zip = await JSZip.loadAsync(await file.arrayBuffer());
   const parse = async path => {
@@ -207,19 +254,77 @@ async function readEpub(file, signal, publish) {
   ]));
   const origin = "https://epub.invalid";
   const base = new URL(packagePath, origin);
+  let chapterNumber = 0;
+  let offset = 0;
+  const locationOffsets = new Map();
+  const entryKey = url => decodeURIComponent(url.pathname.slice(1));
+  function archiveUrl(href, relative) {
+    const url = new URL(href, relative);
+    return url.origin === origin ? url : null;
+  }
   for (const item of book.getElementsByTagNameNS("*", "itemref")) {
     signal.throwIfAborted();
     if (item.getAttribute("linear") === "no") continue;
     const href = manifest.get(item.getAttribute("idref"));
     if (!href) continue;
-    const path = new URL(href, base);
-    if (path.origin !== origin) continue;
-    const entry = zip.file(decodeURIComponent(path.pathname.slice(1)));
+    const path = archiveUrl(href, base);
+    if (!path) continue;
+    const key = entryKey(path);
+    const entry = zip.file(key);
     if (entry) {
       const chapter = markupSegments(await entry.async("string"));
+      chapterNumber += 1;
+      if (!chapter.some(segment => segment.heading)) {
+        chapter.unshift({ text: "", heading: { title: `Chapter ${chapterNumber}`, level: 1 } });
+      }
       signal.throwIfAborted();
-      publish([...chapter, { text: "\n\n" }]);
+      chapter.push({ text: "\n\n" });
+      if (!locationOffsets.has(key)) locationOffsets.set(key, offset);
+      for (const segment of chapter) {
+        if (segment.anchor) {
+          const anchor = key + "#" + segment.anchor;
+          if (!locationOffsets.has(anchor)) locationOffsets.set(anchor, offset);
+        }
+        offset += segment.text.length;
+      }
+      publish(chapter);
       await yieldToReader();
+    }
+  }
+  const nav = Array.from(book.getElementsByTagNameNS("*", "item")).find(
+    item => (item.getAttribute("properties") ?? "").split(/\s+/u).includes("nav"),
+  );
+  if (nav?.getAttribute("href")) {
+    try {
+      const navPath = archiveUrl(nav.getAttribute("href"), base);
+      const entry = navPath && zip.file(entryKey(navPath));
+      if (!entry) return;
+      const template = document.createElement("template");
+      template.innerHTML = await entry.async("string");
+      const toc = Array.from(template.content.querySelectorAll("nav")).find(node =>
+        (node.getAttribute("epub:type") ?? "").split(/\s+/u).includes("toc") ||
+        node.getAttribute("role") === "doc-toc");
+      if (!toc) return;
+      const entries = [];
+      for (const link of toc.querySelectorAll("a[href]")) {
+        const target = archiveUrl(link.getAttribute("href"), navPath);
+        if (!target) continue;
+        const key = entryKey(target);
+        const address = target.hash ? key + "#" + decodeURIComponent(target.hash.slice(1)) : key;
+        const offset = locationOffsets.get(address);
+        const title = link.textContent.trim().replace(/\s+/gu, " ");
+        if (offset === undefined || !title) continue;
+        let level = 0;
+        for (let node = link.parentElement; node && node !== toc; node = node.parentElement) {
+          if (node.localName === "ol" || node.localName === "ul") level += 1;
+        }
+        entries.push({ title, level: Math.max(1, level), offset });
+      }
+      signal.throwIfAborted();
+      setContents(entries);
+    } catch {
+      signal.throwIfAborted();
+      // The chapter headings remain usable if navigation metadata is malformed.
     }
   }
 }
@@ -236,10 +341,12 @@ function markupSegments(html) {
   function collect(node, kind, inline = false) {
     if (node.nodeType === Node.TEXT_NODE) {
       const previous = parts.at(-1);
-      if (previous && previous.kind === kind && previous.inline === inline) previous.text += node.data;
+      if (previous && previous.kind === kind && previous.inline === inline && !previous.heading && !previous.anchor) previous.text += node.data;
       else parts.push({ text: node.data, kind, inline });
       return;
     }
+    const anchor = node.getAttribute?.("id");
+    if (anchor) parts.push({ text: "", anchor });
     const semantics = (node.getAttribute?.("epub:type") ?? "").split(/\s+/u);
     const role = node.getAttribute?.("role");
     const noteReference = semantics.includes("noteref") || role === "doc-noteref";
@@ -251,6 +358,10 @@ function markupSegments(html) {
         node.textContent.trim().length <= 2000) kind = "footnote";
     if ((semantics.includes("pagebreak") || role === "doc-pagebreak") &&
         node.textContent.trim().length <= 20) kind = "page-number";
+    if (!kind && /^h[1-6]$/u.test(node.localName ?? "")) {
+      const title = node.textContent.trim().replace(/\s+/gu, " ");
+      if (title) parts.push({ text: "", heading: { title, level: Number(node.localName[1]) } });
+    }
     const boundary = blocks.has(node.localName) || kind === "page-number";
     if (boundary) parts.push({ text: "\n" });
     for (const child of node.childNodes) collect(child, kind, inline);

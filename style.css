@@ -330,3 +330,11 @@ header .source-buttons { margin-inline-start: auto; }
 
 #voice-status { color: var(--muted); margin: 0.4rem 0 0; font-size: 0.875rem; }
 #voice-status:empty { display: none; }
+
+#contents-dialog { max-height: 88dvh; }
+#contents-list, #contents-list ul { list-style: none; margin: 0.55rem 0; padding: 0; }
+#contents-list ul { padding-inline-start: 1.1rem; }
+#contents-list a, #contents-list summary { display: list-item; padding: 0.45rem 0.2rem; }
+#contents-list a { color: var(--metric); }
+#contents-list summary { cursor: pointer; }
+#contents-status:empty { display: none; }

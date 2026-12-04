@@ -14,6 +14,7 @@
     <header>
       <h1>PDF Reader</h1>
       <div class="source-buttons">
+        <button id="open-contents" type="button" aria-haspopup="dialog">Contents</button>
         <button id="open-library" type="button" aria-haspopup="dialog">Library</button>
         <button id="open-import" type="button">Paste or link</button>
         <label class="button upload" title="PDF, DjVu, Word, OpenDocument, EPUB, text, or Markdown">Choose file<input id="file" type="file" accept=".pdf,.djvu,.djv,.docx,.odt,.txt,.md,.markdown,.epub"></label>
@@ -94,6 +95,16 @@
           <label for="focus-color">Focus color <input id="focus-color" type="color" value="#ff8c80"></label>
         </fieldset>
       </form>
+    </dialog>
+    <dialog id="contents-dialog" aria-labelledby="contents-title">
+      <form method="dialog">
+        <div class="options-heading">
+          <h2 id="contents-title">Table of contents</h2>
+          <button autofocus>Done</button>
+        </div>
+      </form>
+      <p id="contents-status" role="status"></p>
+      <ul id="contents-list"></ul>
     </dialog>
     <dialog id="library-dialog" aria-labelledby="library-title">
       <form method="dialog">
