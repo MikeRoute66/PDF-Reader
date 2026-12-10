@@ -2,10 +2,13 @@
 
 function openDatabase() {
   database ??= new Promise((resolve, reject) => {
-    const request = indexedDB.open("pdf-reader-library", 1);
-    request.onupgradeneeded = () => {
-      request.result.createObjectStore("documents", { keyPath: "id" });
-      request.result.createObjectStore("files");
+    const request = indexedDB.open("pdf-reader-library", 2);
+    request.onupgradeneeded = event => {
+      if (event.oldVersion < 1) {
+        request.result.createObjectStore("documents", { keyPath: "id" });
+        request.result.createObjectStore("files");
+      }
+      request.result.createObjectStore("parsed-pdfs");
     };
     request.onsuccess = () => {
       const db = request.result;
@@ -66,4 +69,13 @@ export function savePosition(id, offset) {
       if (request.result) store.put({ ...request.result, offset, updatedAt: Date.now() });
     };
   });
+}
+
+
+export function loadParsedPdf(key) {
+  return transact(["parsed-pdfs"], "readonly", transaction => transaction.objectStore("parsed-pdfs").get(key));
+}
+
+export function saveParsedPdf(key, record) {
+  return transact(["parsed-pdfs"], "readwrite", transaction => transaction.objectStore("parsed-pdfs").put(record, key));
 }

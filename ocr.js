@@ -18,7 +18,8 @@ export async function createPdfOcr(logger) {
 
   const { createWorker, OEM, PSM } = await library;
   const worker = await createWorker("eng", OEM.LSTM_ONLY, {
-    workerPath: `${tesseractBase}/worker.min.js`,
+    workerPath: new URL("./ocr-worker.js", import.meta.url).href,
+    workerBlobURL: false,
     logger,
     errorHandler: console.warn,
   }, {

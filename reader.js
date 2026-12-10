@@ -60,15 +60,13 @@ let timer = null;
 let finished = false;
 let currentLoad = 0;
 let loadController;
-let speechController;
 let context;
-let audioCache;
+const fastSections = new Map();
 let naturalVoice;
 let useNatural = false;
 const naturalSections = new Map();
-let audioKeys = [];
-let preparing = false;
 let stopSpeech;
+let activeAudioEnd;
 let starting = false;
 let playbackVersion = 0;
 let timeline;
@@ -115,9 +113,8 @@ function render() {
   position.max = Math.max(1, total);
   position.value = index + 1;
   position.disabled = !total || total === 1;
-  const waitingForFastAudio = audioToggle.checked && !useNatural && (loading || !audioCache);
-  play.disabled = !total || restoreOffset !== undefined || preparing || waitingForFastAudio;
-  play.textContent = restoreOffset !== undefined ? "Finding position" : preparing ? "Preparing audio" : loading && audioToggle.checked && !useNatural ? "Loading document" : isPlaying() ? "Pause" : finished ? "Replay" : "Play";
+  play.disabled = !total || restoreOffset !== undefined;
+  play.textContent = restoreOffset !== undefined ? "Finding position" : isPlaying() ? "Pause" : finished ? "Replay" : "Play";
   renderRemaining();
   back.disabled = !total || index === 0;
   next.disabled = !total || index === total - 1;
@@ -143,6 +140,7 @@ function pause() {
   timer = null;
   stopSpeech?.();
   stopSpeech = undefined;
+  activeAudioEnd = undefined;
 }
 
 function buildTimeline() {
@@ -230,21 +228,53 @@ function getNaturalSection(first) {
   return section;
 }
 
-function clearNaturalSections() {
-  for (const section of naturalSections.values()) section.controller.abort();
-  naturalSections.clear();
+function clearAudioSections() {
+  for (const sections of [naturalSections, fastSections]) {
+    for (const section of sections.values()) section.controller.abort();
+    sections.clear();
+  }
 }
 
-async function startNaturalSection(version) {
+function getFastSection(first) {
+  for (const section of fastSections.values()) {
+    if (first >= section.first && first < section.end) return section;
+  }
+  let end = Math.min(words.length, first + 384);
+  const current = wordOffsets[first];
+  let boundary = Infinity;
+  for (const entry of contents) {
+    if (entry.offset > current && entry.offset < boundary) boundary = entry.offset;
+  }
+  if (boundary <= wordOffsets[end - 1]) {
+    const stop = wordOffsets.slice(first, end).findIndex(offset => offset >= boundary);
+    if (stop > 0) end = first + stop;
+  }
+  const keys = words.slice(first, end).map(speechWord);
+  const controller = new AbortController();
+  const section = { first, end, keys, controller, ready: cacheSpeech(context, keys, controller.signal, () => {}) };
+  section.ready.catch(() => {
+    if (fastSections.get(first) === section) fastSections.delete(first);
+  });
+  if (fastSections.size >= 4) fastSections.delete(fastSections.keys().next().value);
+  fastSections.set(first, section);
+  return section;
+}
+
+async function startAudioSection(version) {
   const first = index;
-  const section = getNaturalSection(first);
+  const natural = useNatural;
+  const getSection = natural ? getNaturalSection : getFastSection;
+  const section = getSection(first);
   showAudioStatus("Preparing the next audio section...");
   const cache = await section.ready;
   if (version !== playbackVersion) return;
   starting = false;
-  showAudioStatus("Natural voice on.");
-  stopSpeech = playSpeech(context, i => i, cache, timeline, first, showSpokenWord, () => {
+  showAudioStatus(natural ? "Natural voice on." : "Fast voice on. Buffering ahead.");
+  const keyAt = natural ? i => i : i => section.keys[i - section.first];
+  activeAudioEnd = section.end;
+  stopSpeech = playSpeech(context, keyAt, cache, timeline, first, showSpokenWord, () => {
     stopSpeech = undefined;
+    activeAudioEnd = undefined;
     index = section.end - 1;
     if (section.end < words.length) {
       index = section.end;
@@ -257,7 +287,7 @@ async function startNaturalSection(version) {
       complete();
     }
   }, section.end);
-  if (section.end < words.length) getNaturalSection(section.end);
+  if (section.end < words.length) getSection(section.end);
   render();
 }
 
@@ -270,8 +300,8 @@ function showSpokenWord(visible, elapsed) {
 }
 
 async function startPlayback() {
-  if (!words.length || preparing || (loading && audioToggle.checked && !useNatural)) return;
-  if (!audioToggle.checked || (!useNatural && !audioCache)) {
+  if (!words.length || restoreOffset !== undefined) return;
+  if (!audioToggle.checked) {
     schedule();
     render();
     return;
@@ -280,18 +310,10 @@ async function startPlayback() {
   starting = true;
   render();
   try {
+    context ??= new AudioContext();
     await context.resume();
     if (version !== playbackVersion) return;
-    if (useNatural) {
-      await startNaturalSection(version);
-      return;
-    }
-    starting = false;
-    stopSpeech = playSpeech(context, audioKeys, audioCache, timeline, index, showSpokenWord, () => {
-      index = words.length - 1;
-      complete();
-    });
-    render();
+    await startAudioSection(version);
   } catch (error) {
     if (version !== playbackVersion) return;
     pause();
@@ -316,44 +338,12 @@ function showAudioStatus(message) {
   audioStatus.textContent = message;
 }
 
-async function prepareAudio() {
+function describeAudio() {
   voiceUpgrade.hidden = !audioToggle.checked;
-  if (!audioToggle.checked || preparing) return;
-  if (useNatural) {
-    showAudioStatus("Natural voice on. Audio loads in short sections.");
-    return;
-  }
-  if (loading) {
-    showAudioStatus("Audio preparation starts after the document finishes loading.");
-    return;
-  }
-  if (!words.length) return;
-  if (!audioKeys.length) audioKeys = words.map(speechWord);
-  if (audioCache && audioKeys.every(key => !key || audioCache.has(key))) {
-    showAudioStatus("Audio ready.");
-    return;
-  }
-  const controller = new AbortController();
-  speechController = controller;
-  preparing = true;
-  showAudioStatus("Preparing audio for the whole document…");
-  render();
-  try {
-    context ??= new AudioContext();
-    const cached = await cacheSpeech(context, audioKeys, controller.signal, progress => {
-      if (!controller.signal.aborted) showAudioStatus(`Preparing audio… ${Math.floor(progress * 100)}%`);
-    }, audioCache);
-    if (controller.signal.aborted) return;
-    audioCache = cached;
-    showAudioStatus("Audio ready.");
-  } catch {
-    if (controller.signal.aborted) return;
-    showAudioStatus("Fast voice could not be prepared. Try the natural voice or turn audio off.");
-  } finally {
-    if (speechController === controller) {
-      preparing = false;
-      render();
-    }
+  if (audioToggle.checked && !isPlaying()) {
+    showAudioStatus(useNatural
+      ? "Natural voice on. Audio loads in short sections."
+      : "Fast voice on. Audio loads as you read.");
   }
 }
 
@@ -374,10 +364,10 @@ play.addEventListener("click", () => {
     return;
   }
   if (finished) seek(0);
+  startPlayback();
   if (autoFullscreen.checked && !document.fullscreenElement) {
     workspace.requestFullscreen?.().catch(() => {});
   }
-  startPlayback();
 });
 back.addEventListener("click", () => seek(index - 10));
 next.addEventListener("click", () => seek(index + 10));
@@ -405,13 +395,10 @@ wordDelay.addEventListener("change", refreshTiming);
 function selectVoice(natural) {
   const resume = isPlaying();
   pause();
-  speechController?.abort();
-  speechController = undefined;
-  preparing = false;
   useNatural = natural;
   voiceButton.textContent = natural ? "Use fast voice" : "Use natural voice";
   voiceStatus.textContent = natural ? "Natural voice selected." : "Fast voice selected.";
-  prepareAudio();
+  describeAudio();
   if (resume && audioToggle.checked) startPlayback();
   render();
 }
@@ -442,11 +429,8 @@ audioToggle.addEventListener("change", () => {
   pause();
   voiceUpgrade.hidden = !audioToggle.checked;
   if (audioToggle.checked) {
-    prepareAudio();
+    describeAudio();
   } else {
-    speechController?.abort();
-    speechController = undefined;
-    preparing = false;
     showAudioStatus("");
   }
   render();
@@ -487,7 +471,7 @@ function renderLoadingStatus() {
 }
 
 function updateReadingStream(offset = 0) {
-  clearNaturalSections();
+  clearAudioSections();
   const skip = selectedFilters();
   words = [];
   wordOffsets = [];
@@ -496,11 +480,10 @@ function updateReadingStream(offset = 0) {
   const nextWord = wordOffsets.findIndex(position => position >= offset);
   index = nextWord < 0 ? Math.max(0, words.length - 1) : nextWord;
   finished = false;
-  audioKeys = [];
   buildTimeline();
   renderLoadingStatus();
   render();
-  prepareAudio();
+  describeAudio();
 }
 
 function restoreReadingPosition() {
@@ -535,6 +518,9 @@ function publishSection(segments) {
   }
   appendChunk(segments, selectedFilters());
   extendTimeline();
+  if (activeAudioEnd < words.length) {
+    (useNatural ? getNaturalSection : getFastSection)(activeAudioEnd);
+  }
   restoreReadingPosition();
   if (waiting && index + 1 < words.length) {
     waiting = false;
@@ -550,9 +536,6 @@ for (const option of skipOptions) {
     if (!sourceChunks.length) return;
     const offset = wordOffsets[index] ?? 0;
     pause();
-    speechController?.abort();
-    speechController = undefined;
-    preparing = false;
     showAudioStatus("");
     updateReadingStream(offset);
   });
@@ -564,12 +547,7 @@ async function loadSource(name, read, errorMessage, entry) {
   restoreOffset = entry?.offset || undefined;
   const loadId = ++currentLoad;
   pause();
-  speechController?.abort();
-  speechController = undefined;
-  preparing = false;
-  audioCache = undefined;
-  clearNaturalSections();
-  audioKeys = [];
+  clearAudioSections();
   sourceChunks = [];
   contents = [];
   explicitContents = false;
@@ -619,7 +597,7 @@ async function loadSource(name, read, errorMessage, entry) {
         updateReadingStream(offset);
         if (atEnd && words.length) {
           complete();
-        } else if (resume && !atEnd && (useNatural || wordOffsets[index] !== offset)) {
+        } else if (resume && !atEnd && (audioToggle.checked || wordOffsets[index] !== offset)) {
           pause();
           startPlayback();
         }
@@ -633,7 +611,7 @@ async function loadSource(name, read, errorMessage, entry) {
     refreshContents();
     renderLoadingStatus();
     render();
-    prepareAudio();
+    describeAudio();
   } catch (error) {
     if (loadId !== currentLoad) return;
     loading = false;
@@ -649,7 +627,7 @@ async function loadSource(name, read, errorMessage, entry) {
         ? "Choose a PDF, DjVu, DOCX, ODT, EPUB, TXT, or Markdown file."
         : errorMessage;
     render();
-    prepareAudio();
+    describeAudio();
   }
 }
 

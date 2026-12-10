@@ -1,3 +1,4 @@
+import { loadParsedPdf, saveParsedPdf } from "./library.js";
 import { readDjvu } from "./djvu.js";
 import { classifyPdfPages, pdfLines } from "./pdf-layout.js";
 import { createPdfOcr, recognizePdfPage } from "./ocr.js";
@@ -20,7 +21,7 @@ export async function readDocument(file, signal, reportProgress, publish, setCon
     case "djv":
       return readDjvu(file, signal, reportProgress, publish);
     case "pdf":
-      return readPdf(file, signal, reportProgress, publish, setContents);
+      return readCachedPdf(file, signal, reportProgress, publish, setContents);
     case "epub":
       return readEpub(file, signal, publish, setContents);
     case "docx":
@@ -41,11 +42,48 @@ export async function readDocument(file, signal, reportProgress, publish, setCon
   }
 }
 
-async function readPdf(file, signal, reportProgress, publish, setContents) {
-  const pdfjs = await import(`${pdfJsBase}/legacy/build/pdf.mjs`);
+async function readCachedPdf(file, signal, reportProgress, publish, setContents) {
   const data = new Uint8Array(await file.arrayBuffer());
+  let key;
+  let cached;
+  try {
+    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", data));
+    key = "pdf-v1:" + Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("");
+    cached = await loadParsedPdf(key);
+  } catch {
+    // Parsing still works when storage is unavailable.
+  }
   signal.throwIfAborted();
-  pdfjs.GlobalWorkerOptions.workerSrc = `${pdfJsBase}/legacy/build/pdf.worker.mjs`;
+  if (cached) {
+    setContents(cached.contents);
+    for (const [i, page] of cached.pages.entries()) {
+      signal.throwIfAborted();
+      publish(page);
+      if (i === 0 || i % 32 === 0) await yieldToReader();
+    }
+    return cached.classified;
+  }
+
+  const pages = [];
+  let contents = [];
+  const classified = await readPdf(data, signal, reportProgress, page => {
+    pages.push(page);
+    publish(page);
+  }, entries => {
+    contents = entries;
+    setContents(entries);
+  });
+  signal.throwIfAborted();
+  if (key && pages.some(page => page.some(segment => /[\p{L}\p{N}]/u.test(segment.text)))) {
+    await saveParsedPdf(key, { pages, contents, classified }).catch(() => {});
+  }
+  return classified;
+}
+
+async function readPdf(data, signal, reportProgress, publish, setContents) {
+  const pdfjs = await import(`${pdfJsBase}/legacy/build/pdf.mjs`);
+  signal.throwIfAborted();
+  pdfjs.GlobalWorkerOptions.workerSrc = new URL("./pdf-worker.js", import.meta.url).href;
   const task = pdfjs.getDocument({
     data,
     cMapUrl: `${pdfJsBase}/cmaps/`,
