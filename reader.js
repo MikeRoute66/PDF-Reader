@@ -1,5 +1,5 @@
 import { connectContents, segmentContents } from "./contents.js";
-import { downloadNaturalVoice, speechSectionEnd, synthesizeSection } from "./natural-voice.js";
+import { downloadNaturalVoice, playNaturalSection, prepareNaturalSection, speechSectionEnd, synthesizeSection } from "./natural-voice.js";
 import { connectPublicLibrary } from "./public-library.js";
 import { listFiles, openFile, removeFile, saveFile, savePosition } from "./library.js";
 import { streamText } from "./document-stream.js";
@@ -212,7 +212,12 @@ function getNaturalSection(first) {
   const section = {
     first,
     end,
-    ready: synthesizeSection(naturalVoice, context, words, first, end).catch(async () => {
+    ready: synthesizeSection(naturalVoice, context, words, first, end).then(narration => {
+      section.controller.signal.throwIfAborted();
+      prepareNaturalSection(context, narration, timeline, first, end);
+      return narration;
+    }).catch(async () => {
+      section.controller.signal.throwIfAborted();
       const keys = section.keys;
       const fallback = await cacheSpeech(context, keys, section.controller.signal, () => {});
       return new Map(keys.map((key, i) => [first + i, fallback.get(key)]));
@@ -272,7 +277,7 @@ async function startAudioSection(version) {
   showAudioStatus(natural ? "Natural voice on." : "Fast voice on. Buffering ahead.");
   const keyAt = natural ? i => i : i => section.keys[i - section.first];
   activeAudioEnd = section.end;
-  stopSpeech = playSpeech(context, keyAt, cache, timeline, first, showSpokenWord, () => {
+  const finish = () => {
     stopSpeech = undefined;
     activeAudioEnd = undefined;
     index = section.end - 1;
@@ -286,7 +291,12 @@ async function startAudioSection(version) {
     } else {
       complete();
     }
-  }, section.end);
+  };
+  if (natural && cache.buffer) {
+    stopSpeech = playNaturalSection(context, cache, timeline, section.first, first, section.end, showSpokenWord, finish);
+  } else {
+    stopSpeech = playSpeech(context, keyAt, cache, timeline, first, showSpokenWord, finish, section.end);
+  }
   if (section.end < words.length) getSection(section.end);
   render();
 }
@@ -341,6 +351,7 @@ function showAudioStatus(message) {
 function describeAudio() {
   voiceUpgrade.hidden = !audioToggle.checked;
   if (audioToggle.checked && !isPlaying()) {
+    if (useNatural && words[index]) getNaturalSection(index);
     showAudioStatus(useNatural
       ? "Natural voice on. Audio loads in short sections."
       : "Fast voice on. Audio loads as you read.");

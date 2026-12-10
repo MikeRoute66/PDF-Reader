@@ -1,8 +1,8 @@
 ﻿const compressedClips = new WeakMap();
 
-export function fitSpeechClip(context, clip, seconds) {
+export function fitSpeechClip(context, clip, seconds, stretch = false) {
   const length = Math.max(1, Math.floor(seconds * clip.sampleRate + 1e-6));
-  if (clip.length <= length) return clip;
+  if (clip.length === length || (!stretch && clip.length < length)) return clip;
 
   let cached = compressedClips.get(clip);
   if (!cached) {
@@ -10,7 +10,7 @@ export function fitSpeechClip(context, clip, seconds) {
     compressedClips.set(clip, cached);
   }
   if (!cached.has(length)) {
-    const samples = compressSpeech(clip.getChannelData(0), clip.sampleRate, length);
+    const samples = resizeSpeech(clip.getChannelData(0), clip.sampleRate, length, stretch);
     const buffer = context.createBuffer(1, length, clip.sampleRate);
     buffer.copyToChannel(samples, 0);
     // Keep recent speed settings without retaining clips for every slider position.
@@ -23,8 +23,12 @@ export function fitSpeechClip(context, clip, seconds) {
 // Waveform-similarity overlap-add compresses time by joining unresampled
 // waveform grains at matching phases.
 export function compressSpeech(input, sampleRate, length) {
-  if (input.length <= length) return input;
-  const grain = Math.min(Math.round(sampleRate * 0.026), Math.max(2, Math.floor(length / 2)));
+  return input.length <= length ? input : resizeSpeech(input, sampleRate, length);
+}
+
+function resizeSpeech(input, sampleRate, length, stretch = false) {
+  if (input.length < 2) return new Float32Array(length).fill(input[0] ?? 0);
+  const grain = Math.min(input.length, Math.round(sampleRate * 0.026), Math.max(2, Math.floor(length / 2)));
   const hop = Math.max(1, Math.floor(grain / 2));
   const radius = Math.round(sampleRate * 0.008);
   const lastInput = input.length - grain;
@@ -40,7 +44,7 @@ export function compressSpeech(input, sampleRate, length) {
     const to = Math.min(lastInput, predicted + radius);
     let best = predicted;
     let bestScore = -Infinity;
-    for (let candidate = from; candidate <= to; candidate += 1) {
+    for (let candidate = from; candidate <= to; candidate += stretch ? 3 : 1) {
       let product = 0;
       let energy = 0;
       for (let i = 0; i < overlap; i += 2) {
