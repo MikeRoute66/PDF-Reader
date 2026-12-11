@@ -12,7 +12,10 @@
 <body>
   <main>
     <header>
-      <h1>PDF Reader</h1>
+      <div class="reader-heading">
+        <h1>PDF Reader</h1>
+        <div class="savings-total" title="Estimated savings across readings in this browser, compared with 238 words per minute">Total time saved <output id="total-saved" aria-label="Total time saved" aria-live="off">0:00</output></div>
+      </div>
       <div class="source-buttons">
         <button id="open-contents" type="button" aria-haspopup="dialog">Contents</button>
         <button id="open-library" type="button" aria-haspopup="dialog">Library</button>
@@ -28,7 +31,11 @@
     <div class="console">
       <div class="progress">
         <label for="position">Position</label>
-        <span><output id="remaining" aria-label="Time remaining"></output> <span id="count">0 / 0</span></span>
+        <span class="progress-metrics">
+          <output id="remaining" aria-label="Time remaining"></output>
+          <span id="projected-savings" title="Estimated time saved on the remaining text at the current settings, compared with 238 words per minute" hidden>Time saved <output id="time-saved" aria-label="Estimated time saved on remaining text" aria-live="off"></output></span>
+          <span id="count">0 / 0</span>
+        </span>
         <input id="position" type="range" min="1" max="1" value="1" disabled>
       </div>
       <div class="controls">

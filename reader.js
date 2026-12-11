@@ -32,6 +32,12 @@ const voiceButton = document.querySelector("#download-voice");
 const voiceStatus = document.querySelector("#voice-status");
 const audioStatus = document.querySelector("#audio-status");
 const remaining = document.querySelector("#remaining");
+const projectedSavings = document.querySelector("#projected-savings");
+const timeSaved = document.querySelector("#time-saved");
+const totalSaved = document.querySelector("#total-saved");
+// Brysbaert (2019), mean adult English silent nonfiction reading rate.
+const averageWordTime = 60 / 238;
+const savingsKey = "pdf-reader-time-saved";
 const optionsDialog = document.querySelector("#options-dialog");
 const fullscreen = document.querySelector("#fullscreen");
 const autoFullscreen = document.querySelector("#auto-fullscreen");
@@ -70,9 +76,13 @@ let useNatural = false;
 const naturalSections = new Map();
 let stopSpeech;
 let activeAudioEnd;
+let audioCreditedThrough;
 let starting = false;
 let playbackVersion = 0;
 let timeline;
+let savedSeconds = storedSavings();
+let pendingSavings = 0;
+let readingSavings = 0;
 const lengthDelays = new Map();
 const isPlaying = () => timer !== null || Boolean(stopSpeech) || starting || waiting;
 
@@ -149,17 +159,69 @@ function render() {
   next.disabled = !total || index === total - 1;
 }
 
-function renderRemaining(elapsed = timeline?.offsets[finished ? words.length : index]) {
-  const seconds = Math.max(0, Math.ceil((timeline?.offsets.at(-1) ?? 0) - (elapsed ?? 0)));
+function durationLabel(seconds) {
   const days = Math.floor(seconds / 86400);
   const hours = Math.floor(seconds / 3600) % 24;
   const minutes = Math.floor(seconds / 60) % 60;
   const clock = `${String(minutes).padStart(days || hours ? 2 : 1, "0")}:${String(seconds % 60).padStart(2, "0")}`;
-  const label = words.length
-    ? `${days ? days + "d " : ""}${hours ? hours + "h " : ""}${clock} ${loading ? "loaded" : "left"}`
-    : "";
-  if (remaining.value !== label) remaining.value = label;
+  return `${days ? days + "d " : ""}${hours ? hours + "h " : ""}${clock}`;
 }
+
+function renderRemaining(elapsed = timeline?.offsets[finished || waiting ? words.length : index]) {
+  const seconds = Math.max(0, (timeline?.offsets.at(-1) ?? 0) - (elapsed ?? 0));
+  const label = words.length ? `${durationLabel(Math.ceil(seconds))} ${loading ? "loaded" : "left"}` : "";
+  if (remaining.value !== label) remaining.value = label;
+  const wordsLeft = finished || waiting ? 0 : words.length - index;
+  const progress = wordsLeft ? Math.max(0, Math.min(1,
+    ((elapsed ?? 0) - timeline.offsets[index]) / (timeline.offsets[index + 1] - timeline.offsets[index]))) : 0;
+  const estimate = durationLabel(Math.floor(Math.max(0, (wordsLeft - progress) * averageWordTime - seconds)));
+  projectedSavings.hidden = !words.length;
+  if (timeSaved.value !== estimate) timeSaved.value = estimate;
+}
+
+function storedSavings() {
+  try {
+    const seconds = Number(localStorage.getItem(savingsKey));
+    return Number.isFinite(seconds) && seconds > 0 ? seconds : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function renderTotalSavings() {
+  const label = durationLabel(Math.floor(Math.max(0, savedSeconds + pendingSavings)));
+  if (totalSaved.value !== label) totalSaved.value = label;
+}
+
+function recordReading(first, end, seconds) {
+  if (end <= first) return;
+  const previous = Math.max(0, readingSavings);
+  readingSavings += (end - first) * averageWordTime - seconds;
+  pendingSavings += Math.max(0, readingSavings) - previous;
+  renderTotalSavings();
+}
+
+function saveTotalSavings() {
+  if (!pendingSavings) return;
+  try {
+    const next = Math.max(0, storedSavings() + pendingSavings);
+    localStorage.setItem(savingsKey, next);
+    savedSeconds = next;
+    pendingSavings = 0;
+    renderTotalSavings();
+  } catch {
+    // Keep the current total visible when persistence is unavailable.
+  }
+}
+
+renderTotalSavings();
+setInterval(saveTotalSavings, 2500);
+window.addEventListener("pagehide", saveTotalSavings);
+window.addEventListener("storage", event => {
+  if (event.key !== savingsKey && event.key !== null) return;
+  savedSeconds = storedSavings();
+  renderTotalSavings();
+});
 
 function pause() {
   playbackVersion += 1;
@@ -170,6 +232,7 @@ function pause() {
   stopSpeech?.();
   stopSpeech = undefined;
   activeAudioEnd = undefined;
+  saveTotalSavings();
 }
 
 function buildTimeline() {
@@ -216,6 +279,7 @@ function complete() {
 function schedule() {
   const duration = timeline.offsets[index + 1] - timeline.offsets[index];
   timer = setTimeout(() => {
+    recordReading(index, index + 1, duration);
     if (index === words.length - 1) {
       if (loading) {
         pause();
@@ -306,7 +370,9 @@ async function startAudioSection(version) {
   showAudioStatus(natural ? "Natural voice on." : "Fast voice on. Buffering ahead.");
   const keyAt = natural ? i => i : i => section.keys[i - section.first];
   activeAudioEnd = section.end;
+  audioCreditedThrough = first;
   const finish = () => {
+    creditAudioThrough(section.end);
     stopSpeech = undefined;
     activeAudioEnd = undefined;
     index = section.end - 1;
@@ -331,11 +397,18 @@ async function startAudioSection(version) {
 }
 
 function showSpokenWord(visible, elapsed) {
+  creditAudioThrough(visible);
   if (index !== visible) {
     index = visible;
     render();
   }
   renderRemaining(elapsed);
+}
+
+function creditAudioThrough(end) {
+  if (end <= audioCreditedThrough) return;
+  recordReading(audioCreditedThrough, end, timeline.offsets[end] - timeline.offsets[audioCreditedThrough]);
+  audioCreditedThrough = end;
 }
 
 async function startPlayback() {
@@ -587,6 +660,7 @@ async function loadSource(name, read, errorMessage, entry) {
   restoreOffset = entry?.offset || undefined;
   const loadId = ++currentLoad;
   pause();
+  readingSavings = 0;
   clearAudioSections();
   sourceChunks = [];
   contents = [];
