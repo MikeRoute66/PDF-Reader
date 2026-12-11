@@ -11,6 +11,9 @@ import "./word-fullscreen.js";
 
 const fileInput = document.querySelector("#file");
 const word = document.querySelector("#word");
+const wordDisplay = word.closest(".reader");
+const mobileWordSize = matchMedia("(max-width: 36rem), (pointer: coarse) and (max-width: 64rem)");
+const wordRange = document.createRange();
 const status = document.querySelector("#status");
 const count = document.querySelector("#count");
 const position = document.querySelector("#position");
@@ -73,7 +76,29 @@ let timeline;
 const lengthDelays = new Map();
 const isPlaying = () => timer !== null || Boolean(stopSpeech) || starting || waiting;
 
+function fitWord() {
+  word.style.removeProperty("--word-fit");
+  if (!mobileWordSize.matches) return;
+
+  const width = word.clientWidth;
+  if (!width) return;
+  const textWidth = element => {
+    wordRange.selectNodeContents(element);
+    return wordRange.getBoundingClientRect().width;
+  };
+  const needed = word.classList.contains("focused")
+    ? textWidth(highlight) + 2 * Math.max(textWidth(before), textWidth(after))
+    : textWidth(word);
+  // Leave room for rounding and glyphs that overhang their advance width.
+  if (needed > width - 4) word.style.setProperty("--word-fit", (width - 4) / needed);
+}
+
 function renderWord() {
+  renderWordText();
+  fitWord();
+}
+
+function renderWordText() {
   const value = words[index];
   word.classList.remove("focused", "rtl");
   if (!value || !focus.checked) {
@@ -101,7 +126,11 @@ function renderWord() {
 
 font.addEventListener("change", () => {
   word.style.setProperty("--reader-font", `"${font.value}", ${font.value === "Courier New" ? "monospace" : ["Arial", "Verdana"].includes(font.value) ? "sans-serif" : "serif"}`);
+  fitWord();
 });
+document.querySelector("#font-size").addEventListener("input", fitWord);
+mobileWordSize.addEventListener("change", fitWord);
+new ResizeObserver(fitWord).observe(wordDisplay);
 focus.addEventListener("change", () => {
   if (words.length) renderWord();
 });

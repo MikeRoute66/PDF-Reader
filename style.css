@@ -256,6 +256,21 @@ html.word-display-expanded { overflow: hidden; }
   inset-inline-end: max(0.75rem, env(safe-area-inset-right));
 }
 
+@media (max-width: 36rem), (pointer: coarse) and (max-width: 64rem) {
+  .reader {
+    padding-inline: max(0.5rem, env(safe-area-inset-left), env(safe-area-inset-right));
+  }
+  #word, #word.focused {
+    --word-size: clamp(2.5rem, 11vw, 5rem);
+    width: 100%;
+    white-space: nowrap;
+    font-size: calc(var(--word-size) * var(--text-scale) * var(--word-fit, 1));
+  }
+  .reader.is-expanded #word {
+    --word-size: clamp(3.5rem, min(18vw, 24dvh), 8rem);
+  }
+}
+
 header .source-buttons { margin-inline-start: auto; }
 .options-heading { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
 #options-dialog { overflow: auto; max-height: min(90dvh, 46rem); }
